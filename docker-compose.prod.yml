@@ -1,0 +1,60 @@
+name: mon-app-prod
+
+x-app: &app
+    build: .
+    image: mon-app
+    env_file: .env.docker
+    restart: unless-stopped
+    logging:
+        driver: json-file
+        options:
+            max-size: 10m
+            max-file: '3'
+    depends_on:
+        postgres:
+            condition: service_healthy
+
+services:
+    postgres:
+        image: postgres:17-alpine
+        env_file: .env.docker
+        restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: 10m
+                max-file: '3'
+        volumes:
+            - pgdata:/var/lib/postgresql/data
+        healthcheck:
+            test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+            interval: 5s
+            timeout: 5s
+            retries: 10
+
+    app:
+        <<: *app
+        command: ['sh', '-c', './mon-app migrate --force && exec ./mon-app']
+        ports:
+            - '8080:8000'
+
+    worker:
+        <<: *app
+        command: ['./mon-app', 'queue:work']
+        depends_on:
+            postgres: { condition: service_healthy }
+            app: { condition: service_healthy }
+        healthcheck:
+            disable: true
+
+    scheduler:
+        <<: *app
+        command: ['./mon-app', 'schedule:work']
+        depends_on:
+            postgres: { condition: service_healthy }
+            app: { condition: service_healthy }
+        healthcheck:
+            disable: true
+
+volumes:
+    pgdata:

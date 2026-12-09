@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+!.env.example
+target
+node_modules
+public/build
+public/hot
+storage/framework/sessions
+.cargo/config.local.toml
+.superpowers
+docs
+.claude

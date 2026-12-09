@@ -1,0 +1,11 @@
+{
+    "version": "0.0.1",
+    "configurations": [
+        {
+            "name": "mon-app",
+            "runtimeExecutable": "cmd",
+            "runtimeArgs": ["/c", "set PATH=%USERPROFILE%\\.cargo\\bin;%USERPROFILE%\\.laravel\\bin;%PATH% && npm run dev"],
+            "port": 8000
+        }
+    ]
+}
