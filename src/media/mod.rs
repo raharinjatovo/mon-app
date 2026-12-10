@@ -1,5 +1,6 @@
-//! Cœur « vidéo » pur : lecture du rapport ffprobe et règles de validation.
-//! Rien ici ne lance de processus ni ne touche au réseau ou à la base.
+//! Cœur « vidéo » : lecture du rapport ffprobe, règles de validation (purs : aucun
+//! processus, réseau ou base) et disposition des fichiers sur le disque.
 
+pub mod paths;
 pub mod probe;
 pub mod rules;
