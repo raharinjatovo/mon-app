@@ -19,6 +19,8 @@ pub enum ProbeError {
     MissingDuration,
     #[error("aucune piste vidéo trouvée")]
     NoVideoStream,
+    #[error("les dimensions de la vidéo sont absentes ou nulles")]
+    MissingDimensions,
 }
 
 #[derive(Deserialize)]
@@ -64,7 +66,7 @@ impl ProbeReport {
             match stream.codec_type.as_deref() {
                 Some("video") => {
                     if dimensions.is_none() {
-                        dimensions = Some((stream.width.unwrap_or(0), stream.height.unwrap_or(0)));
+                        dimensions = Some((stream.width, stream.height));
                     }
                     video_codecs.push(codec);
                 }
@@ -74,6 +76,12 @@ impl ProbeReport {
         }
 
         let (width, height) = dimensions.ok_or(ProbeError::NoVideoStream)?;
+        let (Some(width), Some(height)) = (width, height) else {
+            return Err(ProbeError::MissingDimensions);
+        };
+        if width == 0 || height == 0 {
+            return Err(ProbeError::MissingDimensions);
+        }
 
         Ok(ProbeReport {
             duration_ms,

@@ -20,23 +20,25 @@ Déclare le module `media` dans la bibliothèque `app`. Sans cette ligne, le dos
 - L5 `#[derive(Debug, Clone, PartialEq, Eq)]` : demande au compilateur d'écrire automatiquement : affichage de debug (`{:?}`, utile dans les tests qui échouent), copie (`Clone`), comparaison avec `==` (`PartialEq`, `Eq`).
 - L6-12 `pub struct ProbeReport` : **struct** publique, 5 champs publics. `u64` = entier non signé 64 bits (millisecondes), `u32` = 32 bits (pixels), `Vec<String>` = liste de textes (les noms de codecs). La struct **possède** ses `String`.
 - L14 : même `derive` pour l'erreur, plus `Error` (de thiserror).
-- L15-22 `pub enum ProbeError` : une **enum** = « une valeur parmi plusieurs ». Les trois cas : JSON illisible, durée absente, aucune piste vidéo. Chaque `#[error("...")]` (L16, 18, 20) est le texte d'affichage (`Display`) du cas qui suit.
-- L24-29 `struct RawProbe` : copie **privée** (pas de `pub`) de la forme du JSON de ffprobe. `#[derive(Deserialize)]` la rend lisible par serde. `#[serde(default)]` (L26) : si `streams` manque, on prend une liste vide. `Option<RawFormat>` (L28) : `format` peut être absent → `None`.
-- L31-37 `struct RawStream` : une piste. Tout est `Option` car une piste audio n'a pas de `width`/`height`. serde ignore les champs JSON non listés.
-- L39-42 `struct RawFormat` : seule la `duration` nous intéresse. C'est un **texte** dans ffprobe (`"12.500000"`), d'où `Option<String>`.
-- L44 `impl ProbeReport { ... }` : bloc de méthodes de la struct.
-- L45-46 : doc. L47 `pub fn from_ffprobe_json(json: &str) -> Result<ProbeReport, ProbeError>` : prend un `&str` (**emprunt** en lecture seule du texte, on ne le consomme pas) et renvoie soit `Ok(ProbeReport)`, soit `Err(ProbeError)`. *(Notion : Result, `&`.)*
-- L48 : `serde_json::from_str(json)` tente la lecture. `.map_err(|_| ProbeError::InvalidJson)` transforme n'importe quelle erreur serde en notre erreur. `?` à la fin : si c'est `Err`, la fonction s'arrête et renvoie l'erreur ; sinon on récupère la valeur. `|_| ...` est une **closure** (petite fonction anonyme) qui ignore son argument (`_`).
-- L50-55 : chaîne d'`Option` : `raw.format` → `.and_then(|format| format.duration)` (prend la durée s'il y a un format) → `.and_then(... .parse().ok())` (convertit le texte en nombre `f64` ; `.ok()` transforme `Result` en `Option`) → `.filter(...)` (refuse NaN, infini, négatif) → `.ok_or(ProbeError::MissingDuration)?` (si `None`, devient l'erreur, et `?` sort). `raw.format` est **déplacé** (ownership) dans la chaîne : on ne s'en resservira pas.
-- L56 : secondes → millisecondes : `* 1000.0`, `.round()` (arrondi), `as u64` (conversion de type explicite).
-- L58-60 : trois variables **`mut`** (modifiables) : deux listes vides et `dimensions`, un `Option` vide (`None`). Rust déduit les types plus loin.
-- L62 `for stream in raw.streams` : parcourt les pistes en les **consommant** (ownership : chaque `stream` nous appartient, on peut donc déplacer ses `String`).
-- L63 : `unwrap_or_else(...)` : prend le nom du codec, sinon `"unknown"`.
-- L64 `match stream.codec_type.as_deref()` : `as_deref` convertit `Option<String>` en `Option<&str>` pour comparer à des littéraux. Un `match` doit couvrir tous les cas.
-- L65-70 : piste vidéo. On mémorise les dimensions de la **première** seulement (`if dimensions.is_none()`), `unwrap_or(0)` si absentes, puis on ajoute le codec avec `push`.
-- L71 : piste audio → on ajoute le codec. L72 `_ => {}` : tout le reste (sous-titres, données) est ignoré.
-- L76 : `dimensions.ok_or(ProbeError::NoVideoStream)?` : pas de piste vidéo → erreur. Le motif `let (width, height) = ...` **décompose** le tuple.
-- L78-84 : construit et renvoie `Ok(ProbeReport { ... })`. Les champs écrits sans `:` (ex. `width,`) utilisent la variable du même nom. Pas de `;` final : la dernière expression est la valeur de retour.
+- L15-24 `pub enum ProbeError` : une **enum** = « une valeur parmi plusieurs ». Les quatre cas : JSON illisible, durée absente, aucune piste vidéo, dimensions absentes (L22-23). Chaque `#[error("...")]` (L16, 18, 20, 22) est le texte d'affichage (`Display`) du cas qui suit.
+- L26-31 `struct RawProbe` : copie **privée** (pas de `pub`) de la forme du JSON de ffprobe. `#[derive(Deserialize)]` la rend lisible par serde. `#[serde(default)]` (L26) : si `streams` manque, on prend une liste vide. `Option<RawFormat>` (L28) : `format` peut être absent → `None`.
+- L33-39 `struct RawStream` : une piste. Tout est `Option` car une piste audio n'a pas de `width`/`height`. serde ignore les champs JSON non listés.
+- L41-44 `struct RawFormat` : seule la `duration` nous intéresse. C'est un **texte** dans ffprobe (`"12.500000"`), d'où `Option<String>`.
+- L46 `impl ProbeReport { ... }` : bloc de méthodes de la struct.
+- L47-48 : doc. L47 `pub fn from_ffprobe_json(json: &str) -> Result<ProbeReport, ProbeError>` : prend un `&str` (**emprunt** en lecture seule du texte, on ne le consomme pas) et renvoie soit `Ok(ProbeReport)`, soit `Err(ProbeError)`. *(Notion : Result, `&`.)*
+- L50 : `serde_json::from_str(json)` tente la lecture. `.map_err(|_| ProbeError::InvalidJson)` transforme n'importe quelle erreur serde en notre erreur. `?` à la fin : si c'est `Err`, la fonction s'arrête et renvoie l'erreur ; sinon on récupère la valeur. `|_| ...` est une **closure** (petite fonction anonyme) qui ignore son argument (`_`).
+- L52-57 : chaîne d'`Option` : `raw.format` → `.and_then(|format| format.duration)` (prend la durée s'il y a un format) → `.and_then(... .parse().ok())` (convertit le texte en nombre `f64` ; `.ok()` transforme `Result` en `Option`) → `.filter(...)` (refuse NaN, infini, négatif) → `.ok_or(ProbeError::MissingDuration)?` (si `None`, devient l'erreur, et `?` sort). `raw.format` est **déplacé** (ownership) dans la chaîne : on ne s'en resservira pas.
+- L58 : secondes → millisecondes : `* 1000.0`, `.round()` (arrondi), `as u64` (conversion de type explicite).
+- L60-62 : trois variables **`mut`** (modifiables) : deux listes vides et `dimensions`, un `Option` vide (`None`). Rust déduit les types plus loin.
+- L64 `for stream in raw.streams` : parcourt les pistes en les **consommant** (ownership : chaque `stream` nous appartient, on peut donc déplacer ses `String`).
+- L65 : `unwrap_or_else(...)` : prend le nom du codec, sinon `"unknown"`.
+- L66 `match stream.codec_type.as_deref()` : `as_deref` convertit `Option<String>` en `Option<&str>` pour comparer à des littéraux. Un `match` doit couvrir tous les cas.
+- L67-72 : piste vidéo. On mémorise les dimensions de la **première** seulement (`if dimensions.is_none()`), on garde les `Option` telles quelles (une dimension absente reste `None`, voir L79), puis on ajoute le codec avec `push`.
+- L73 : piste audio → on ajoute le codec. L74 `_ => {}` : tout le reste (sous-titres, données) est ignoré.
+- L78 `dimensions.ok_or(ProbeError::NoVideoStream)?` : pas de piste vidéo → erreur. Le motif `let (width, height) = ...` **décompose** le tuple. Ici `width` et `height` sont encore des `Option<u32>`.
+- L79-81 `let (Some(width), Some(height)) = (width, height) else { return Err(...) };` : **`let ... else`** : si l'un des deux est `None`, on sort avec `ProbeError::MissingDimensions` ; sinon `width` et `height` redeviennent de simples `u32` (c'est le *shadowing* : même nom, nouvelle variable). Avant ce correctif, une dimension absente devenait `0` et la règle de taille était contournée : un contrôle de validation doit **refuser en cas de doute**.
+- L82-84 : une dimension égale à `0` est traitée comme absente (même erreur).
+- L86-92 : construit et renvoie `Ok(ProbeReport { ... })`. Les champs écrits sans `:` (ex. `width,`) utilisent la variable du même nom. Pas de `;` final : la dernière expression est la valeur de retour.
 
 ## `src/media/rules.rs` : les règles (numéros de ligne propres à ce fichier)
 
@@ -67,6 +69,9 @@ Le fichier est dans `tests/`, donc il utilise la bibliothèque de l'extérieur (
 - `rejects_91_seconds` : 91 s → `TooLong { duration_ms: 91_000 }`.
 - `accepts_exactly_90_seconds` : la limite elle-même est acceptée (`let mut` : on modifie le rapport lu).
 - `rejects_side_over_1920` : 2160×3840 → `TooLarge`.
+- `rejects_missing_dimensions` : une piste vidéo sans `width`/`height` → `Err(MissingDimensions)` (fixture `no_dimensions.json`) ; on ne laisse pas passer un fichier aux dimensions inconnues.
+- `rejects_missing_duration` : pas de `format.duration` → `Err(MissingDuration)` (`no_duration.json`).
+- `rejects_audio_only_file` : seulement de l'audio → `Err(NoVideoStream)` (`audio_only.json`).
 - `poster_time_is_one_second_or_half` : 12 500 → 1000 ; 800 → 400 ; 0 → 0.
 
 ## Fixtures `tests/fixtures/ffprobe/`

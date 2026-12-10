@@ -7,6 +7,9 @@ const TWO_VIDEO_STREAMS: &str = include_str!("fixtures/ffprobe/two_video_streams
 const TOO_LONG: &str = include_str!("fixtures/ffprobe/too_long.json");
 const NO_AUDIO: &str = include_str!("fixtures/ffprobe/no_audio.json");
 const OPUS_AUDIO: &str = include_str!("fixtures/ffprobe/opus_audio.json");
+const NO_DIMENSIONS: &str = include_str!("fixtures/ffprobe/no_dimensions.json");
+const NO_DURATION: &str = include_str!("fixtures/ffprobe/no_duration.json");
+const AUDIO_ONLY: &str = include_str!("fixtures/ffprobe/audio_only.json");
 const GARBAGE: &str = include_str!("fixtures/ffprobe/garbage.txt");
 
 const IPHONE_MESSAGE: &str = "Ce format vidéo (HEVC) n'est pas encore pris en charge. Sur iPhone : Réglages › Appareil photo › Formats › « Le plus compatible », puis filme à nouveau.";
@@ -93,4 +96,28 @@ fn poster_time_is_one_second_or_half() {
     assert_eq!(poster_time_ms(12_500), 1000);
     assert_eq!(poster_time_ms(800), 400);
     assert_eq!(poster_time_ms(0), 0);
+}
+
+#[test]
+fn rejects_missing_dimensions() {
+    assert_eq!(
+        ProbeReport::from_ffprobe_json(NO_DIMENSIONS),
+        Err(ProbeError::MissingDimensions)
+    );
+}
+
+#[test]
+fn rejects_missing_duration() {
+    assert_eq!(
+        ProbeReport::from_ffprobe_json(NO_DURATION),
+        Err(ProbeError::MissingDuration)
+    );
+}
+
+#[test]
+fn rejects_audio_only_file() {
+    assert_eq!(
+        ProbeReport::from_ffprobe_json(AUDIO_ONLY),
+        Err(ProbeError::NoVideoStream)
+    );
 }
