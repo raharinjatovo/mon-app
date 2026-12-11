@@ -12,25 +12,29 @@ Rappels côté React : **composant** (une fonction qui renvoie du JSX), **props*
 5. **Un échec réseau ne casse rien** : les vidéos déjà affichées restent, un message court apparaît avec un bouton « Réessayer », et on ne réessaie **jamais** tout seul en boucle.
 6. **Les balises OpenGraph sont posées par le serveur.** Les robots d'aperçu (messageries, réseaux) ne lancent pas JavaScript : une balise ajoutée par React serait invisible pour eux.
 
-## `resources/js/hooks/useInView.ts` (34 lignes)
+## `resources/js/hooks/useInView.ts` (38 lignes)
 - L1 `import { useEffect, useState } from 'react';` : les deux outils de React dont on a besoin.
 - L2 `import type { RefObject } from 'react';` : `import type` = on n'importe qu'un **type** (il disparaît à la compilation). `RefObject` : le type d'une « référence » vers un élément de la page.
 - L4-6 `interface Options { threshold?: number; }` : la forme du 2ᵉ paramètre. `?` : facultatif. `threshold` (seuil) : la part de l'élément qui doit être visible, de 0 à 1.
-- L8 : commentaire de documentation (`/** … */`).
-- L9 `export default function useInView(ref, { threshold = 0.6 }: Options = {}): boolean {` : le nom commence par `use` (règle de React pour les hooks). Le paramètre `{ threshold = 0.6 }` **déstructure** l'objet et met **0.6** (60 %) par défaut ; `= {}` à la fin permet d'appeler `useInView(ref)` sans 2ᵉ argument. Renvoie un `boolean`.
-- L10 `const [inView, setInView] = useState(false);` : l'état « visible ? », faux au départ. `setInView` le change et redessine.
-- L12 `useEffect(() => {` : code lancé après l'affichage (et à chaque fois que les valeurs de L31 changent).
-- L13 `const element = ref.current;` : l'élément réel de la page (`null` tant qu'il n'est pas affiché).
-- L14-16 `if (!element) { return; }` : rien à observer, on sort.
-- L18 `new IntersectionObserver(` : un **observateur** fourni par le navigateur. Il prévient quand un élément entre ou sort de l'écran, sans qu'on écoute le défilement à la main (beaucoup plus léger).
-- L19-24 : la fonction appelée à chaque changement. `entries` : la liste des changements.
-- L20 `const latest = entries[entries.length - 1];` : on prend le **dernier** (le plus récent).
-- L21-23 `if (latest) { setInView(latest.isIntersecting); }` : `isIntersecting` est vrai si l'élément atteint le seuil. Le `if` protège le cas d'une liste vide (TypeScript l'exige).
-- L25 `{ threshold },` : le seuil donné à l'observateur.
-- L28 `observer.observe(element);` : on commence à surveiller.
-- L30 `return () => observer.disconnect();` : la **fonction de nettoyage**. React l'appelle quand le composant disparaît ou quand les valeurs de L31 changent : on arrête de surveiller, pas de fuite mémoire.
-- L31 `}, [ref, threshold]);` : la liste de **dépendances** : l'effet se relance seulement si l'une change.
-- L33 `return inView;` : la valeur que le composant utilise.
+- L8-9 `const EPSILON = 0.001;` : une marge minuscule pour les **erreurs d'arrondi** des nombres décimaux (un « 0,6 » peut être calculé « 0,5999999 »). Elle est plus petite que le déplacement d'**un pixel** d'écran (environ 0,00125 sur une vidéo de 800 px de haut), donc elle ne fait pas confondre « juste au-dessus » et « juste en dessous » du seuil.
+- L11 : commentaire de documentation (`/** … */`).
+- L12 `export default function useInView(ref, { threshold = 0.6 }: Options = {}): boolean {` : le nom commence par `use` (règle de React pour les hooks). Le paramètre `{ threshold = 0.6 }` **déstructure** l'objet et met **0.6** (60 %) par défaut ; `= {}` à la fin permet d'appeler `useInView(ref)` sans 2ᵉ argument. Renvoie un `boolean`.
+- L13 `const [inView, setInView] = useState(false);` : l'état « visible ? », faux au départ. `setInView` le change et redessine.
+- L15 `useEffect(() => {` : code lancé après l'affichage (et à chaque fois que les valeurs de L35 changent).
+- L16 `const element = ref.current;` : l'élément réel de la page (`null` tant qu'il n'est pas affiché).
+- L17-19 `if (!element) { return; }` : rien à observer, on sort.
+- L21 `new IntersectionObserver(` : un **observateur** fourni par le navigateur. Il prévient quand un élément entre ou sort de l'écran, sans qu'on écoute le défilement à la main (beaucoup plus léger). Avec un seuil de 0,6, il rappelle notre fonction **à chaque fois que la part visible traverse 60 %**, dans les deux sens (en montant et en descendant), et une fois au tout début.
+- L22-28 : la fonction appelée à chaque changement. `entries` : la liste des changements.
+- L23 `const latest = entries[entries.length - 1];` : on prend le **dernier** (le plus récent).
+- L24-27 `if (latest) { … }` : le `if` protège le cas d'une liste vide (TypeScript l'exige).
+- L25-26 `setInView(latest.isIntersecting && latest.intersectionRatio >= threshold - EPSILON);` : **piège** : `isIntersecting` est vrai dès le **premier pixel** visible, pas à 60 %. Le seuil ne sert qu'à *déclencher* l'appel. Il faut donc aussi comparer la part réellement visible, `intersectionRatio` (de 0 à 1), au seuil. `- EPSILON` absorbe l'arrondi. Sans cette comparaison, une carte serait « visible » à 1 % et la vidéo précédente serait mise en pause alors qu'elle occupe encore presque tout l'écran.
+- L29 `{ threshold },` : le seuil donné à l'observateur.
+- L32 `observer.observe(element);` : on commence à surveiller.
+- L34 `return () => observer.disconnect();` : la **fonction de nettoyage**. React l'appelle quand le composant disparaît ou quand les valeurs de L35 changent : on arrête de surveiller, pas de fuite mémoire.
+- L35 `}, [ref, threshold]);` : la liste de **dépendances** : l'effet se relance seulement si l'une change.
+- L37 `return inView;` : la valeur que le composant utilise.
+
+**Cas « je défile un peu, puis je reviens »** (la vidéo 0 est active) : à 40 % de visibilité, la carte 0 traverse 60 % vers le bas : `inView` passe à faux. La carte 1 est à 40 % aussi : jamais 60 %, donc aucun appel, et `activeIndex` reste 0 : la vidéo 0 continue de jouer, elle est encore en grande partie à l'écran. On revient : la carte 0 retraverse 60 % vers le haut, `inView` repasse à vrai, `onActivate(0)` ne change rien. Au repos, il n'y a qu'une carte à plus de 60 % (l'aimant place une carte pile à l'écran), et c'est la seule active.
 
 ## `resources/js/hooks/useCursorFeed.ts` (80 lignes)
 - L1 : `useCallback` (garde la **même** fonction d'un affichage à l'autre), `useEffect`, `useRef`, `useState`.
@@ -101,7 +105,7 @@ Rappels côté React : **composant** (une fonction qui renvoie du JSX), **props*
 - `VideoFeed.tsx` : le conteneur. Classes : `h-dvh` (toute la hauteur de l'écran, y compris sur mobile avec sa barre d'adresse), `snap-y snap-mandatory` (le défilement **s'aimante** : on s'arrête toujours pile sur une vidéo), `overflow-y-scroll` (défile), `overscroll-y-contain` (ne fait pas défiler la page derrière). Sur chaque carte : `snap-start snap-always` (l'aimant est en haut de la carte et on ne peut pas sauter par-dessus). `tabIndex={0}` rend le fil **atteignable au clavier** : les flèches et Page suivante / précédente défilent d'une vidéo. L'effet appelle `loadMore()` quand l'index actif est à **3** vidéos de la fin. Un dernier écran affiche « Chargement… », « Tu as tout vu » ou le message d'échec avec « Réessayer ».
 - `AppHeader.tsx` : le nom de l'application vient des props partagées (`usePage().props.name`), jamais écrit en dur (le nom est provisoire). Connecté : « Publier une vidéo » et « Se déconnecter » ; invité : « Se connecter » et « Créer un compte ».
 - `UploadForm.tsx` : `useForm` d'Inertia gère les données, les erreurs, la progression. À la sélection du fichier, **refus tout de suite** s'il dépasse `15360 * 1024` octets (la même limite que le serveur) ; le serveur reste l'autorité et ses erreurs de validation s'affichent. Pour les erreurs qui ne sont pas des validations (413, 429, réseau coupé), `onHttpException` et `onNetworkError` affichent un message français et `return false` empêche Inertia d'ouvrir sa fenêtre d'erreur brute. La barre est un `div role="progressbar"` avec `aria-valuenow`.
-- `pages/videos/Show.tsx` : tant que le statut est `processing`, un `setInterval` toutes les 3 s appelle `router.reload({ only: ['video'] })` (on ne recharge **que** la prop `video`). Le **nettoyage** de l'effet arrête le minuteur quand on quitte la page, ou quand le statut change. Un drapeau `inFlight` évite d'empiler les requêtes si le réseau est lent.
+- `pages/videos/Show.tsx` : tant que le statut est `processing`, un `setInterval` toutes les 3 s appelle `router.reload({ only: ['video'] })` (on ne recharge **que** la prop `video`). Le **nettoyage** de l'effet arrête le minuteur quand on quitte la page, ou quand le statut change. Un drapeau `inFlight` évite d'empiler les requêtes si le réseau est lent. Une erreur pendant l'attente (404, 5xx, réseau coupé) est **ignorée** : `onHttpException` et `onNetworkError` renvoient `false` (Inertia n'ouvre pas sa fenêtre d'erreur) et on réessaie au tick suivant. Le drapeau est relâché dans **chaque** issue possible (erreur HTTP, réseau, validation, annulation, fin) : sinon le sondage s'arrêterait pour de bon.
 - `pages/Feed.tsx` : branche `useCursorFeed(videos, next_cursor, '/feed')` sur `VideoFeed` ; s'il n'y a aucune vidéo, un écran « Aucune vidéo pour le moment ».
 
 ## Côté Rust : les balises OpenGraph (`src/http/handlers/videos.rs`)

@@ -30,6 +30,22 @@ export default function Show({ video }: Props) {
                 onStart: () => {
                     inFlight = true;
                 },
+                // Une erreur pendant l'attente (404, 5xx, réseau) ne doit ni ouvrir la fenêtre d'erreur d'Inertia
+                // ni arrêter le sondage : on l'ignore et on réessaie au tick suivant.
+                onHttpException: () => {
+                    inFlight = false;
+                    return false;
+                },
+                onNetworkError: () => {
+                    inFlight = false;
+                    return false;
+                },
+                onError: () => {
+                    inFlight = false;
+                },
+                onCancel: () => {
+                    inFlight = false;
+                },
                 onFinish: () => {
                     inFlight = false;
                 },
