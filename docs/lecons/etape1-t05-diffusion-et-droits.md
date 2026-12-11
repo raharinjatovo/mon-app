@@ -76,8 +76,31 @@ Une **ressource** est la « vue publique » d'un modèle : on choisit champ par 
 - L105-107 : pas `Ready` → 404 (même pour l'auteur : il n'y a pas encore de fichier fini).
 - L110-114 : **en-tête de cache**. Vidéo publique : `public, max-age=3600` (les caches partagés, comme un CDN, peuvent la garder 1 h). Sinon (auteur ou admin regarde une vidéo masquée) : `private, no-store`, pour qu'**aucun cache partagé ne la resserve** ensuite à quelqu'un d'autre.
 - L116 `VideoPaths::for_video(&video.public_id)` : les chemins **viennent seulement de là** (jamais du texte de l'URL).
-- L117-119 `laravel::storage::disk(VIDEOS_DISK)?.response(file(&paths))?.content_type(content_type)` : `disk(…)` ouvre le disque `videos`. `response(chemin)` prépare l'envoi **en ligne** (pas un téléchargement) : le framework gère lui-même les requêtes **Range** (206 partiel, 416 hors limites : l'avance rapide du lecteur vidéo), ajoute `X-Content-Type-Options: nosniff`, et lit le fichier par morceaux. `file(&paths)` appelle la closure. `content_type(…)` fixe le type exact. Si le fichier n'existe pas sur le disque alors que la ligne est `ready`, le framework répond **404** (pas 500).
-- L121 `Ok(response.with_header("cache-control", cache_control))` : ajoute l'en-tête de cache et renvoie la réponse. Le framework lit le fichier **après** le retour du handler.
+- L117 `let disk = laravel::storage::disk(VIDEOS_DISK)?;` : ouvre le disque `videos` (le `?` propage une erreur de configuration).
+- L119-122 : si le fichier n'existe pas sur le disque alors que la ligne est `ready`, on répond **404 tout de suite**. `disk.exists(chemin).await?` renvoie un `bool`, `!` le nie. `file(&paths)` appelle la closure qu'on nous a passée. Pourquoi avant de préparer la réponse ? Le framework aurait bien répondu 404 tout seul, mais en gardant notre en-tête `Cache-Control: public` : un cache aurait gardé ce 404 une heure. En sortant ici, l'en-tête n'est jamais ajouté.
+- L124 `disk.response(file(&paths))?.content_type(content_type)` : `response(chemin)` prépare l'envoi **en ligne** (pas un téléchargement) : le framework gère lui-même les requêtes **Range** (206 partiel, 416 hors limites : l'avance rapide du lecteur vidéo), ajoute `X-Content-Type-Options: nosniff`, et lit le fichier par morceaux. `content_type(…)` fixe le type exact.
+- L126 `Ok(response.with_header("cache-control", cache_control))` : ajoute l'en-tête de cache et renvoie la réponse. Le framework lit le fichier **après** le retour du handler.
+
+## Le piège des cookies : `src/http/middleware/public_responses.rs`
+Problème : les middlewares du framework `StartSession` (session) et `PreventRequestForgery` (CSRF) ajoutent un en-tête **`Set-Cookie`** à **chaque** réponse de la zone `web`, après le handler. Or notre flux et notre affiche sont `Cache-Control: public` : un cache partagé (CDN, proxy) les stocke **avec** le cookie de session de la première personne, et le sert aux suivantes. Ils pourraient alors prendre sa session (**détournement de session**). Solution : un petit middleware qui retire `Set-Cookie` de toute réponse `public`.
+- L1 `use laravel::http::{Next, middleware};` : `Next` = « la suite de la chaîne » ; `middleware` = la macro d'attribut.
+- L2 `use laravel::prelude::*;` : `Request`, `Response`.
+- L3-8 `///` : documentation. Elle rappelle la contrainte d'ordre : il doit être **avant** (donc **autour** de) `StartSession`, car il ne voit les cookies qu'une fois la réponse revenue de ces middlewares.
+- L9 `#[middleware]` : transforme la fonction en middleware utilisable par le framework.
+- L10 `pub async fn strip_cookies_from_public_responses(request: Request, next: Next) -> Response` : reçoit la requête et `next`. Renvoie la réponse.
+- L11 `let mut response = next.run(request).await;` : on laisse toute la suite s'exécuter (handler et middlewares intérieurs) et on récupère la réponse. `mut` : on va la modifier. La requête est **déplacée** dans `next.run` (ownership).
+- L13-19 : `is_public` vaut `true` si **un** en-tête `Cache-Control` contient la directive `public`. `get_all` : tous les en-têtes de ce nom (il peut y en avoir plusieurs). `.iter().any(…)` : « existe-t-il un élément tel que… ». `to_str()` convertit en texte (peut échouer si ce n'est pas du texte : `is_ok_and` donne alors `false`). `split(',')` découpe `public, max-age=3600` en `public` et ` max-age=3600`; `trim()` retire les espaces ; `eq_ignore_ascii_case("public")` compare sans tenir compte de la casse. On compare la directive **entière** : `private` ou `public-ish` ne correspondent pas.
+- L21-23 `if is_public { response.headers_mut().remove("set-cookie"); }` : `headers_mut()` donne accès modifiable aux en-têtes ; `remove` supprime **toutes** les valeurs `Set-Cookie`.
+- L25 `response` : renvoyée (dernière expression, sans `;`).
+- Les réponses non publiques (la page `/login`, les vidéos masquées en `private, no-store`) gardent leurs cookies : la connexion fonctionne toujours.
+
+## `src/http/middleware/mod.rs`
+- L2 `mod public_responses;` : charge le fichier. (On ne peut pas l'appeler `strip_cookies_from_public_responses` : la macro crée une fonction de ce nom, ce qui entrerait en conflit avec un module du même nom.)
+- L8 `pub use public_responses::strip_cookies_from_public_responses;` : ré-exporte la fonction.
+
+## `src/app.rs`
+- L4 : importe aussi `strip_cookies_from_public_responses`.
+- L26-27 : `web.prepend(strip_cookies_from_public_responses);` : `prepend` place le middleware **tout au début** du groupe `web` (avant `EncryptCookies`, `StartSession`, `PreventRequestForgery`). Au retour, la réponse repasse par eux dans l'ordre inverse : les cookies sont déjà ajoutés quand notre middleware, le dernier à la voir, les retire.
 
 ## `src/routes/web.rs`
 - L17-25 : le groupe `Authenticate` ne garde que `dashboard`, `logout`, `/videos/create` et le `POST /videos`.
@@ -100,7 +123,10 @@ Une **ressource** est la « vue publique » d'un modèle : on choisit champ par 
 - L228-251 `the_page_never_exposes_the_author_email` : la page entière (HTML + props partagées) ne contient jamais l'e-mail de l'auteur (`assert_dont_see`), ni `video.author.email`, ni `video.user`. On l'a testé en étant connecté **et** invité.
 - L253-272 : identifiant inconnu ou mal formé (`not-a-uuid`, `12345`) : 404, pas 500.
 - L274-284 : vidéo `ready` mais sans fichier sur le disque : 404.
-- L286-294 : `/videos/create` n'est pas avalée par la route `{video:public_id}` : 200 connecté, redirection vers `/login` en invité.
+- L286-325 `public_stream_and_poster_never_carry_cookies` : flux (200 et 206 avec `Range`) et affiche d'une vidéo publique : `cache-control` public **et aucun** `set-cookie`, en invité et connecté (`assert_header_missing`).
+- L327-330 `ordinary_pages_still_send_their_cookies` : `/login` envoie toujours ses cookies (le retrait ne vise que le `public`).
+- L332-346 `a_missing_file_404_is_not_publicly_cacheable` : le 404 d'un fichier manquant ne contient pas la directive `public`.
+- L348-356 : `/videos/create` n'est pas avalée par la route `{video:public_id}` : 200 connecté, redirection vers `/login` en invité.
 
 ## À retenir
 - **Refuser par 404**, pas 403 : on ne dit pas à un inconnu qu'une vidéo existe.

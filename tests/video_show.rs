@@ -284,6 +284,68 @@ async fn a_ready_video_whose_files_are_missing_is_404(app: Application) -> larav
 }
 
 #[laravel::test]
+async fn public_stream_and_poster_never_carry_cookies(app: Application) -> laravel::Result<()> {
+    let disk = storage::fake(VIDEOS_DISK)?;
+    let author = User::factory().create().await?;
+    let viewer = User::factory().create().await?;
+    let video = seed(&disk, &author, || Video::factory().ready(), true).await?;
+
+    // Un cache partagé garde ces réponses : un cookie de session dedans irait à un autre visiteur.
+    app.get(stream_url(&video))
+        .await
+        .assert_header("cache-control", PUBLIC_CACHE)
+        .assert_header_missing("set-cookie");
+    app.get(stream_url(&video))
+        .acting_as(&viewer)
+        .await
+        .assert_header("cache-control", PUBLIC_CACHE)
+        .assert_header_missing("set-cookie");
+    app.get(stream_url(&video))
+        .header("range", "bytes=0-99")
+        .await
+        .assert_status(206)
+        .assert_header_missing("set-cookie");
+    app.get(stream_url(&video))
+        .header("range", "bytes=0-99")
+        .acting_as(&viewer)
+        .await
+        .assert_status(206)
+        .assert_header_missing("set-cookie");
+    app.get(poster_url(&video))
+        .await
+        .assert_header("cache-control", PUBLIC_CACHE)
+        .assert_header_missing("set-cookie");
+    app.get(poster_url(&video))
+        .acting_as(&viewer)
+        .await
+        .assert_header("cache-control", PUBLIC_CACHE)
+        .assert_header_missing("set-cookie");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn ordinary_pages_still_send_their_cookies(app: Application) {
+    app.get("/login").await.assert_ok().assert_header_present("set-cookie");
+}
+
+#[laravel::test]
+async fn a_missing_file_404_is_not_publicly_cacheable(app: Application) -> laravel::Result<()> {
+    let disk = storage::fake(VIDEOS_DISK)?;
+    let author = User::factory().create().await?;
+    let video = seed(&disk, &author, || Video::factory().ready(), false).await?;
+
+    for url in [stream_url(&video), poster_url(&video)] {
+        let response = app.get(url).await;
+        response.assert_not_found();
+        let cache_control = response.header("cache-control").unwrap_or_default();
+        assert!(!cache_control.contains("public"), "404 cacheable : {cache_control}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn the_upload_form_is_not_captured_by_the_show_route(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 

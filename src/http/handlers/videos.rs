@@ -114,9 +114,14 @@ async fn serve(
     };
 
     let paths = VideoPaths::for_video(&video.public_id);
-    let response = laravel::storage::disk(VIDEOS_DISK)?
-        .response(file(&paths))?
-        .content_type(content_type);
+    let disk = laravel::storage::disk(VIDEOS_DISK)?;
+
+    // Fichier absent : 404 tout de suite, sans l'en-tête de cache public (personne ne doit le garder 1 h).
+    if !disk.exists(file(&paths)).await? {
+        return Err(laravel::abort(404));
+    }
+
+    let response = disk.response(file(&paths))?.content_type(content_type);
 
     Ok(response.with_header("cache-control", cache_control))
 }
