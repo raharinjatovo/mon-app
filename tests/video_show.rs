@@ -354,3 +354,134 @@ async fn the_upload_form_is_not_captured_by_the_show_route(app: Application) -> 
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_ready_video_page_has_open_graph_tags_in_the_html(app: Application) -> laravel::Result<()> {
+    let disk = storage::fake(VIDEOS_DISK)?;
+    let author = User::factory().create().await?;
+    let video = seed(
+        &disk,
+        &author,
+        || {
+            Video::factory()
+                .ready()
+                .state(|video, _| video.caption("Mon super clip"))
+        },
+        true,
+    )
+    .await?;
+
+    // Les robots d'aperçu ne lancent pas JavaScript : les balises doivent être dans le HTML du serveur.
+    let page = app.get(page_url(&video)).await;
+    page.assert_ok();
+    let html = page.text();
+    assert!(
+        html.contains(r#"property="og:title" content="Mon super clip""#),
+        "{html}"
+    );
+    assert!(html.contains(r#"property="og:type" content="video.other""#), "{html}");
+    assert!(
+        html.contains(&format!(
+            r#"property="og:image" content="http://localhost:8000{}""#,
+            poster_url(&video)
+        )),
+        "{html}"
+    );
+
+    page.assert_head()
+        .meta("og:title", "Mon super clip")
+        .meta("og:type", "video.other")
+        .meta("og:image", &format!("http://localhost:8000{}", poster_url(&video)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_video_without_caption_uses_the_author_name_as_title(app: Application) -> laravel::Result<()> {
+    let disk = storage::fake(VIDEOS_DISK)?;
+    let author = User::factory().create().await?;
+    let video = seed(
+        &disk,
+        &author,
+        || Video::factory().ready().state(|video, _| video.caption(None::<String>)),
+        true,
+    )
+    .await?;
+
+    app.get(page_url(&video))
+        .await
+        .assert_ok()
+        .assert_head()
+        .meta("og:title", &format!("Vidéo de {}", author.name));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn open_graph_tags_are_absent_when_the_video_is_not_public(app: Application) -> laravel::Result<()> {
+    let disk = storage::fake(VIDEOS_DISK)?;
+    let author = User::factory().create().await?;
+    let states: [fn() -> VideoFactory; 3] = [
+        || Video::factory(),
+        || Video::factory().ready().hidden(),
+        || Video::factory().failed(),
+    ];
+
+    for state in states {
+        let video = seed(&disk, &author, state, true).await?;
+        let page = app.get(page_url(&video)).acting_as(&author).await;
+        page.assert_ok();
+        assert!(!page.text().contains("og:title"));
+        page.assert_head()
+            .missing("og:title")
+            .missing("og:image")
+            .missing("og:type");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_hostile_caption_is_escaped_in_the_head(app: Application) -> laravel::Result<()> {
+    let disk = storage::fake(VIDEOS_DISK)?;
+    let author = User::factory().create().await?;
+    let video = seed(
+        &disk,
+        &author,
+        || {
+            Video::factory()
+                .ready()
+                .state(|video, _| video.caption(r#""><script>alert(1)</script>"#))
+        },
+        true,
+    )
+    .await?;
+
+    let page = app.get(page_url(&video)).await;
+    page.assert_ok();
+    let html = page.text();
+    assert!(!html.contains("<script>alert(1)"), "{html}");
+    assert!(!html.contains(r#""><script>"#), "{html}");
+    assert!(html.contains("og:title"), "{html}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn pages_render_their_inertia_component(app: Application) -> laravel::Result<()> {
+    let disk = storage::fake(VIDEOS_DISK)?;
+    let user = User::factory().create().await?;
+    let video = seed(&disk, &user, || Video::factory().ready(), true).await?;
+
+    app.get(page_url(&video))
+        .await
+        .assert_inertia()
+        .component("videos/Show");
+    app.get("/videos/create")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .component("videos/Create");
+
+    Ok(())
+}

@@ -249,6 +249,7 @@ async fn the_home_page_is_the_feed(app: Application) -> laravel::Result<()> {
         .await
         .assert_ok()
         .assert_inertia()
+        .component("Feed")
         .equals("videos.0.public_id", second.public_id.to_string())
         .equals("videos.1.public_id", first.public_id.to_string())
         .has_count("videos", 2)

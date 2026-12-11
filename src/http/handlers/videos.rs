@@ -1,4 +1,5 @@
 use laravel::auth::{Auth, Authenticated};
+use laravel::head::{self, Head, OgImage, OgType};
 use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
@@ -70,6 +71,23 @@ pub async fn show(auth: Auth<User>, mut video: Video) -> laravel::Result<Page> {
     video.load(Video::user).await?;
 
     let resource = VideoResource::new(&video, &video.user, viewer.as_ref())?;
+
+    // Les robots d'aperçu ne lancent pas JavaScript : les balises OpenGraph sont posées côté serveur,
+    // et seulement pour une vidéo que le public peut voir (jamais pour une vidéo masquée ou en préparation).
+    if video.is_publicly_visible() {
+        let title = match resource.caption.as_deref() {
+            Some(caption) if !caption.trim().is_empty() => caption.to_string(),
+            _ => format!("Vidéo de {}", resource.author.name),
+        };
+
+        head::merge(
+            Head::new()
+                .exact_title(&title)
+                .og_title(&title)
+                .og_type(OgType::Other("video.other".to_string()))
+                .og_image(OgImage::new(&resource.poster_url)),
+        );
+    }
 
     Ok(inertia::render("videos/Show", props! { "video" => resource }))
 }
