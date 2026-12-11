@@ -21,4 +21,4 @@ Thumbs.db
 
 /.superpowers
 .env.docker
-/sauvegarde
+/sauvegarde*

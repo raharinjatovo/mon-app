@@ -25,10 +25,10 @@ Vocabulaire :
 ## `.dockerignore` (2 lignes ajoutées)
 Ce fichier liste ce que `COPY . .` et `COPY storage ./storage` ne doivent **pas** envoyer dans l'image.
 - L10 `storage/app/videos` : les vidéos envoyées pendant le développement n'entrent jamais dans une image (poids énorme, et ce sont des données d'utilisateurs).
-- L15 `sauvegarde` : le dossier des sauvegardes du README (voir plus bas) n'entre pas non plus dans une image.
+- L15 `sauvegarde*` : les dossiers de sauvegarde du README (`sauvegarde`, `sauvegarde-avant-restauration`… ; `*` = n'importe quelle suite de caractères) n'entrent pas non plus dans une image.
 
 ## `.gitignore` (1 ligne ajoutée)
-- L24 `/sauvegarde` : le dossier des sauvegardes n'est pas versionné (le dépôt est public). Les vidéos de développement, elles, étaient **déjà** exclues : `storage/app/.gitignore` contient `*` (tout est ignoré sauf lui-même). On l'a vérifié avec `git check-ignore -v storage/app/videos/x.mp4`.
+- L24 `/sauvegarde*` : les dossiers de sauvegarde ne sont pas versionnés (le dépôt est public). Les vidéos de développement, elles, étaient **déjà** exclues : `storage/app/.gitignore` contient `*` (tout est ignoré sauf lui-même). On l'a vérifié avec `git check-ignore -v storage/app/videos/x.mp4`.
 
 ## `docker-compose.prod.yml`
 Rappel : `x-app: &app` (L3) est un **modèle** de réglages communs (image, `.env.docker`, journaux, `depends_on`). Chaque service écrit `<<: *app` pour le reprendre, puis ajoute ses propres clés. Le modèle ne contient **pas** `volumes` : chaque service choisit lui-même ce qu'il monte.
@@ -68,10 +68,15 @@ Résumé de qui monte quoi :
   - L56 `pg_dump … -Fc -f /tmp/db.dump` : fabrique la sauvegarde de la base **dans** le conteneur Postgres. `-Fc` : format compressé. Les `'…'` simples empêchent le shell de ta machine de remplacer `$POSTGRES_USER` : c'est le shell **du conteneur** qui le fait (il connaît cette variable grâce à `.env.docker`).
   - L57 `docker compose … cp postgres:/tmp/db.dump ./sauvegarde/db.dump` : ramène le fichier sur ta machine.
   - L58 `docker run --rm -v mon-app-prod_media:/data:ro -v "$PWD/sauvegarde:/backup" … tar czf …` : lance un conteneur **jetable** (`--rm`) qui voit le volume en **lecture seule** (`:ro`) sous `/data` et ton dossier `sauvegarde` sous `/backup`, et fabrique l'archive `media.tar.gz`. `$PWD` = le dossier courant.
-  - L61-62 restauration de la base : copie du dump dans le conteneur, puis `pg_restore --clean --if-exists` (remplace ce qui existe).
-  - L63 restauration des vidéos : on dépose l'archive dans le volume, puis `chown -R 10001:10001` remet les droits de l'utilisateur `app`. Sans cette dernière étape, les fichiers appartiendraient à `root` et l'application ne pourrait plus écrire à côté.
-  - L66 `docker system df -v` : la taille de chaque volume. L67 `du -sh` / `df -h` : la taille des vidéos et la place **restante** sur le disque, vues depuis l'application.
-- L70 : le dossier `sauvegarde` contient des données personnelles : à copier hors de la machine, jamais dans git.
+  - L60-65 la **restauration**, dans cet ordre :
+    - L61 `docker compose … stop app worker media-worker scheduler` : on **arrête** tout ce qui écrit dans la base ou dans le volume (l'application et les trois workers). `postgres` reste allumé, car c'est lui qu'on restaure. Sans cet arrêt, `pg_restore --clean` supprimerait des tables pendant que les workers les interrogent en boucle (blocage possible, base à moitié restaurée), et `media-worker` pourrait écrire dans le volume pendant que `tar` y extrait l'archive.
+    - L62 `cp ./sauvegarde/db.dump postgres:/tmp/db.dump` : copie du dump dans le conteneur Postgres.
+    - L63 `pg_restore … --clean --if-exists --single-transaction` : `--clean` supprime les tables existantes avant de les recréer, `--if-exists` évite une erreur si une table n'existe pas encore, et `--single-transaction` exécute **tout en un seul bloc** : à la première erreur (`--exit-on-error`, impliqué), on s'arrête et **rien n'est appliqué**, la base garde son état d'avant. Une restauration ratée n'est donc jamais « à moitié faite ».
+    - L64 restauration des vidéos : on dépose l'archive dans le volume, puis `chown -R 10001:10001` remet les droits de l'utilisateur `app`. Sans cette dernière étape, les fichiers appartiendraient à `root` et l'application ne pourrait plus écrire à côté. **`tar` ajoute au volume sans le vider.**
+    - L65 `docker compose … up -d --wait` : redémarre les services arrêtés et attend qu'ils soient prêts.
+  - L68 `docker system df -v` : la taille de chaque volume. L69 `du -sh` / `df -h` : la taille des vidéos et la place **restante** sur le disque, vues depuis l'application.
+- L72-77 **l'avertissement** : la restauration **remplace** les données actuelles. Ce qui a été ajouté dans la base depuis la sauvegarde est perdu (`--clean`). Les vidéos envoyées depuis restent sur le disque comme **fichiers orphelins** (aucune ligne de la base n'y renvoie) : on ne vide volontairement pas le volume, c'est trop dangereux. Il faut donc **sauvegarder l'état actuel avant**, dans **un autre dossier** : une seconde sauvegarde dans `sauvegarde` écraserait celle qu'on veut restaurer.
+- L79 : les dossiers `sauvegarde*` contiennent des données personnelles : à copier hors de la machine, jamais dans git.
 
 Les commandes ont été vérifiées pour la **syntaxe** (analyseur bash et analyseur PowerShell, sans erreur), pas exécutées.
 
