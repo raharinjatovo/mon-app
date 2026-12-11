@@ -37,13 +37,29 @@ services:
         command: ['sh', '-c', './mon-app migrate --force && exec ./mon-app']
         ports:
             - '8080:8000'
+        volumes:
+            - media:/app/storage/app/videos
 
     worker:
         <<: *app
-        command: ['./mon-app', 'queue:work']
+        command: ['./mon-app', 'queue:work', '--queue=default']
         depends_on:
             postgres: { condition: service_healthy }
             app: { condition: service_healthy }
+        volumes:
+            - media:/app/storage/app/videos
+        healthcheck:
+            disable: true
+
+    media-worker:
+        <<: *app
+        command: ['./mon-app', 'queue:work', '--queue=media', '--concurrency=1']
+        stop_grace_period: 5m
+        depends_on:
+            postgres: { condition: service_healthy }
+            app: { condition: service_healthy }
+        volumes:
+            - media:/app/storage/app/videos
         healthcheck:
             disable: true
 
@@ -58,3 +74,4 @@ services:
 
 volumes:
     pgdata:
+    media:
