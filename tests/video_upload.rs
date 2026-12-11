@@ -8,6 +8,8 @@ use laravel::stream::TryStreamExt;
 use laravel::testing::prelude::*;
 
 const STORAGE_MESSAGE: &str = "Tu as atteint ta limite de stockage (500 Mo).";
+/// 500 Mo = 500 x 1024 x 1024 octets.
+const STORAGE_LIMIT: i64 = 524_288_000;
 const DAILY_MESSAGE: &str = "Tu as atteint la limite de 20 vidéos par jour.";
 
 /// Nombre de fichiers présents (dans tous les sous-dossiers) sur le faux disque `videos`.
@@ -170,7 +172,49 @@ async fn the_storage_quota_is_enforced(app: Application) -> laravel::Result<()> 
     let disk = storage::fake(VIDEOS_DISK)?;
     let queue = queue::fake();
     let user = User::factory().create().await?;
-    seed_videos(&user, 524_000_000, || Video::factory().ready()).await?;
+    seed_videos(&user, STORAGE_LIMIT - 1000, || Video::factory().ready()).await?;
+
+    app.post("/videos")
+        .acting_as(&user)
+        .from("/videos/create")
+        .attach("video", Attachment::from_path("tests/fixtures/tiny.mp4"))
+        .await
+        .assert_invalid_messages(&[("video", STORAGE_MESSAGE)]);
+
+    assert_eq!(Video::query().count().await?, 1);
+    assert_eq!(stored_files(&disk).await, 0);
+    queue.assert_nothing_pushed();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_total_exactly_at_the_storage_limit_is_accepted(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake(VIDEOS_DISK)?;
+    let _queue = queue::fake();
+    let user = User::factory().create().await?;
+    let size = std::fs::metadata("tests/fixtures/tiny.mp4")?.len() as i64;
+    seed_videos(&user, STORAGE_LIMIT - size, || Video::factory().ready()).await?;
+
+    app.post("/videos")
+        .acting_as(&user)
+        .from("/videos/create")
+        .attach("video", Attachment::from_path("tests/fixtures/tiny.mp4"))
+        .await
+        .assert_redirect();
+
+    assert_eq!(Video::query().count().await?, 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_byte_over_the_storage_limit_is_refused(app: Application) -> laravel::Result<()> {
+    let disk = storage::fake(VIDEOS_DISK)?;
+    let queue = queue::fake();
+    let user = User::factory().create().await?;
+    let size = std::fs::metadata("tests/fixtures/tiny.mp4")?.len() as i64;
+    seed_videos(&user, STORAGE_LIMIT - size + 1, || Video::factory().ready()).await?;
 
     app.post("/videos")
         .acting_as(&user)
@@ -192,7 +236,7 @@ async fn the_storage_quota_is_per_user(app: Application) -> laravel::Result<()> 
     let _queue = queue::fake();
     let user = User::factory().create().await?;
     let other = User::factory().create().await?;
-    seed_videos(&other, 524_000_000, || Video::factory().ready()).await?;
+    seed_videos(&other, STORAGE_LIMIT + 1000,|| Video::factory().ready()).await?;
 
     app.post("/videos")
         .acting_as(&user)
@@ -209,7 +253,7 @@ async fn failed_videos_do_not_count_toward_storage(app: Application) -> laravel:
     let _disk = storage::fake(VIDEOS_DISK)?;
     let _queue = queue::fake();
     let user = User::factory().create().await?;
-    seed_videos(&user, 524_000_000, || Video::factory().failed()).await?;
+    seed_videos(&user, STORAGE_LIMIT + 1000,|| Video::factory().failed()).await?;
 
     app.post("/videos")
         .acting_as(&user)

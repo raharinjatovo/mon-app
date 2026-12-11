@@ -39,7 +39,7 @@ Trois lignes `pub mod handlers; pub mod middleware; pub mod requests;`. La trois
 - L1 `//!` : documentation du module entier (c'est `//!`, pas `///`, car elle décrit ce qui contient).
 - L3 `use laravel::db::{self, col};` : `db` pour écrire `db::table(...)`, `col` pour désigner une colonne (`col("user_id")`).
 - L4 `use laravel::time::{Dates, ToSpan};` : `ToSpan` donne `24.hours()` (une durée écrite avec un nombre) ; `Dates` donne `.minus(...)` sur une date.
-- L7 `pub const STORAGE_LIMIT_BYTES: u64 = 500_000_000;` : une **constante** (valeur fixe connue à la compilation), un entier positif 64 bits ; les `_` aident à lire. 500 Mo = 500 millions d'octets.
+- L7 `pub const STORAGE_LIMIT_BYTES: u64 = 524_288_000;` : une **constante** (valeur fixe connue à la compilation), un entier positif 64 bits ; les `_` aident à lire. 500 Mo = 500 x 1024 x 1024 = 524 288 000 octets (un total **exactement égal** à la limite est accepté ; un octet de plus est refusé).
 - L10 `pub const DAILY_UPLOAD_LIMIT: u64 = 20;` : 20 envois par 24 h.
 - L14 `pub async fn bytes_used(user_id: u64) -> laravel::Result<u64>` : fonction **asynchrone** (elle attend la base de données). Elle renvoie un `Result` : `Ok(octets)` ou une erreur de base. *(async, Result)*
 - L15-20 : construit la requête SQL avec le *query builder* : table `videos`, **filtre** sur l'utilisateur (L16), sur `status` différent de `failed` (L17 : une vidéo échouée a perdu son fichier, elle libère le quota), sur `purged_at` vide (L18 : une vidéo purgée n'a plus de fichiers non plus), puis `sum("size_bytes")` (L19) additionne les tailles.
@@ -83,20 +83,23 @@ Trois lignes `pub mod handlers; pub mod middleware; pub mod requests;`. La trois
 ## `tests/video_upload.rs`
 Les tests s'écrivent **avant** le code : on les a vus échouer (handler provisoire) puis passer.
 - L1-8 `use` : le job, les chemins, les modèles, `Attachment` (un fichier à joindre à une requête de test), `queue` et `storage` (les faux), `TryStreamExt` (pour collecter un flux), le prélude de test.
-- L10-11 : les deux messages d'erreur attendus, en constantes.
-- L13-20 `stored_files` : compte les fichiers présents sur le **faux disque** (`all_files("")` liste tout, y compris les sous-dossiers ; `try_collect` rassemble le flux dans un `Vec`). `&FakeDisk` : on **emprunte** le disque, on ne le consomme pas. `.expect("…")` : plante le test avec ce message si la lecture échoue.
-- L22-30 `seed_videos` : crée une vidéo d'un utilisateur avec une taille donnée. Le paramètre `factory: fn() -> VideoFactory` est un **pointeur de fonction** : on lui passe `|| Video::factory().ready()` ou `.failed()` pour choisir l'état. `.for_(Video::user, user)` rattache la vidéo à l'utilisateur ; `.state(move |video, _| …)` modifie la taille ; `move` copie `total_bytes` dans la fonction anonyme.
-- L32-35 `guests_cannot_see_the_upload_form` : sans connexion, `GET /videos/create` redirige vers `/login`.
-- L37-44 : connecté (`acting_as`), la page s'affiche (200).
-- L46-57 `guests_cannot_upload` : un invité qui poste est redirigé vers `/login`, sans ligne en base ni fichier.
-- L59-93 `a_user_can_upload_a_video` : **le chemin heureux**. `storage::fake` (L61) remplace le disque `videos` par un dossier temporaire ; `queue::fake()` (L62) intercepte les jobs. `.from("/videos/create")` (L68) dit d'où vient la requête (nécessaire au framework pour les redirections « retour »). `.form(...)` envoie la légende, `.attach("video", Attachment::from_path(...))` joint la vraie petite vidéo `tests/fixtures/tiny.mp4` (H.264 + AAC, 11 347 octets). Les assertions : redirection vers la page de la vidéo (L74), propriétaire, statut `Processing`, légende, taille égale à celle du fichier (L76-79) ; le fichier existe sous `{public_id}/upload` et c'est le **seul** (L82-84) ; le job est poussé **une fois** (L87) et sur la file `media` (L88-90, `job.queue() == "media"`).
-- L95-113 `a_text_file_renamed_mp4_is_rejected` : `b"hello"` nommé `clip.mp4` est refusé (`assert_invalid(&["video"])`) : le contenu ne ressemble pas à une vidéo. Aucune ligne, aucun fichier, aucun job (`assert_nothing_pushed`).
-- L115-147 `a_file_over_15_mb_is_rejected` : on prend le vrai début de `tiny.mp4` et on le **complète de zéros** (`resize`) jusqu'à 15 361 Kio : le type est reconnu, seule la taille pose problème. Selon la couche qui réagit en premier, la réponse est 413, 422, ou (ce qu'on observe) une redirection en arrière avec erreur sur `video` (302). Dans tous les cas : aucune ligne, aucun fichier, aucun job.
-- L149-166 : une légende de 301 caractères (`"a".repeat(301)`) est refusée sur le champ `caption`.
-- L168-187 `the_storage_quota_is_enforced` : 524 000 000 octets déjà en base (vidéo prête) : l'envoi est refusé avec le message de stockage ; une seule ligne reste, rien n'est stocké.
-- L189-205 : le quota est **par utilisateur** : les octets d'un autre ne comptent pas.
-- L207-224 : les vidéos `failed` ne comptent pas dans le quota : l'envoi passe (2 lignes ensuite).
-- L226-247 `the_daily_limit_is_enforced` : 20 vidéos créées maintenant ; la 21e est refusée avec le message journalier.
+- L10-13 : les deux messages d'erreur attendus et la limite de stockage (`STORAGE_LIMIT`), en constantes.
+- L15-22 `stored_files` : compte les fichiers présents sur le **faux disque** (`all_files("")` liste tout, y compris les sous-dossiers ; `try_collect` rassemble le flux dans un `Vec`). `&FakeDisk` : on **emprunte** le disque, on ne le consomme pas. `.expect("…")` : plante le test avec ce message si la lecture échoue.
+- L24-32 `seed_videos` : crée une vidéo d'un utilisateur avec une taille donnée. Le paramètre `factory: fn() -> VideoFactory` est un **pointeur de fonction** : on lui passe `|| Video::factory().ready()` ou `.failed()` pour choisir l'état. `.for_(Video::user, user)` rattache la vidéo à l'utilisateur ; `.state(move |video, _| …)` modifie la taille ; `move` copie `total_bytes` dans la fonction anonyme.
+- L34-37 `guests_cannot_see_the_upload_form` : sans connexion, `GET /videos/create` redirige vers `/login`.
+- L39-46 : connecté (`acting_as`), la page s'affiche (200).
+- L48-59 `guests_cannot_upload` : un invité qui poste est redirigé vers `/login`, sans ligne en base ni fichier.
+- L61-95 `a_user_can_upload_a_video` : **le chemin heureux**. `storage::fake` (L61) remplace le disque `videos` par un dossier temporaire ; `queue::fake()` (L62) intercepte les jobs. `.from("/videos/create")` (L68) dit d'où vient la requête (nécessaire au framework pour les redirections « retour »). `.form(...)` envoie la légende, `.attach("video", Attachment::from_path(...))` joint la vraie petite vidéo `tests/fixtures/tiny.mp4` (H.264 + AAC, 11 347 octets). Les assertions : redirection vers la page de la vidéo (L74), propriétaire, statut `Processing`, légende, taille égale à celle du fichier (L78-81) ; le fichier existe sous `{public_id}/upload` et c'est le **seul** (L84-86) ; le job est poussé **une fois** (L87) et sur la file `media` (L90-92, `job.queue() == "media"`).
+- L97-115 `a_text_file_renamed_mp4_is_rejected` : `b"hello"` nommé `clip.mp4` est refusé (`assert_invalid(&["video"])`) : le contenu ne ressemble pas à une vidéo. Aucune ligne, aucun fichier, aucun job (`assert_nothing_pushed`).
+- L117-149 `a_file_over_15_mb_is_rejected` : on prend le vrai début de `tiny.mp4` et on le **complète de zéros** (`resize`) jusqu'à 15 361 Kio : le type est reconnu, seule la taille pose problème. Selon la couche qui réagit en premier, la réponse est 413, 422, ou (ce qu'on observe) une redirection en arrière avec erreur sur `video` (302). Dans tous les cas : aucune ligne, aucun fichier, aucun job.
+- L151-168 : une légende de 301 caractères (`"a".repeat(301)`) est refusée sur le champ `caption`.
+- `STORAGE_LIMIT` (en haut du fichier) : 524 288 000, la même limite que le code. Les tests de quota partent de cette valeur plutôt que d'un nombre « à peu près ».
+- `the_storage_quota_is_enforced` : limite moins 1 000 octets déjà en base (vidéo prête) ; avec les 11 347 octets du fichier on dépasse, l'envoi est refusé avec le message de stockage ; une seule ligne reste, rien n'est stocké.
+- `a_total_exactly_at_the_storage_limit_is_accepted` : on prépare limite moins la taille du fichier : le total est **exactement** la limite, l'envoi est accepté (le code refuse seulement avec `>`).
+- `one_byte_over_the_storage_limit_is_refused` : un octet de plus que ce cas, donc refusé. Les deux tests encadrent la frontière.
+- `the_storage_quota_is_per_user` : le quota est **par utilisateur** : un autre utilisateur dépasse la limite, cela ne compte pas pour nous.
+- `failed_videos_do_not_count_toward_storage` : une vidéo `failed` au-dessus de la limite ne compte pas : l'envoi passe (2 lignes ensuite).
+- `the_daily_limit_is_enforced` : 20 vidéos créées maintenant ; la 21e est refusée avec le message journalier.
 
 ## À retenir
 - On **valide par le contenu**, on **nomme les fichiers nous-mêmes**, on **limite** (taille, quota, débit) et on **nettoie** si une étape échoue.

@@ -3,8 +3,8 @@
 use laravel::db::{self, col};
 use laravel::time::{Dates, ToSpan};
 
-/// Espace maximal par utilisateur : 500 Mo (500 millions d'octets).
-pub const STORAGE_LIMIT_BYTES: u64 = 500_000_000;
+/// Espace maximal par utilisateur : 500 Mo = 500 x 1024 x 1024 octets (un total égal est accepté).
+pub const STORAGE_LIMIT_BYTES: u64 = 524_288_000;
 
 /// Nombre maximal d'envois (réussis ou non) sur les dernières 24 heures.
 pub const DAILY_UPLOAD_LIMIT: u64 = 20;
