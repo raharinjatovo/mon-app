@@ -48,33 +48,58 @@ Les vidéos envoyées vivent dans le volume Docker `media` (monté sur `/app/sto
 
 > **ATTENTION : `docker compose -f docker-compose.prod.yml down -v` SUPPRIME `pgdata` ET `media`, donc la base et TOUTES les vidéos, sans retour possible.** N'utilisez jamais `-v` sans sauvegarde récente.
 
-Les commandes ci-dessous fonctionnent dans PowerShell comme dans bash, depuis la racine du projet. Elles n'utilisent aucune redirection `>` (PowerShell abîme les fichiers binaires) : les fichiers sont copiés avec `docker compose cp` ou écrits par un conteneur. Le projet Compose s'appelle `mon-app-prod`, donc le volume est `mon-app-prod_media`.
+Les commandes ci-dessous sont pour **PowerShell** (Windows), depuis la racine du projet. Elles n'utilisent aucune redirection `>` (PowerShell abîme les fichiers binaires) : les fichiers sont copiés avec `docker compose cp` ou écrits par un conteneur. Le projet Compose s'appelle `mon-app-prod`, donc le volume est `mon-app-prod_media`. Le dossier de sauvegarde est la variable `$dossier` : c'est la seule ligne à changer pour sauvegarder ailleurs.
 
-```bash
-# Sauvegarde : base de données (format compressé) puis volume media, dans ./sauvegarde
-mkdir sauvegarde
+```powershell
+# Sauvegarde : base de données (format compressé) puis volume media
+$dossier = "sauvegarde"
+New-Item -ItemType Directory -Force $dossier | Out-Null
 docker compose -f docker-compose.prod.yml exec postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f /tmp/db.dump'
-docker compose -f docker-compose.prod.yml cp postgres:/tmp/db.dump ./sauvegarde/db.dump
-docker run --rm -v mon-app-prod_media:/data:ro -v "$PWD/sauvegarde:/backup" debian:trixie-slim tar czf /backup/media.tar.gz -C /data .
-
-# Restauration (voir l'avertissement ci-dessous) : arrêter ceux qui écrivent, restaurer, redémarrer
-docker compose -f docker-compose.prod.yml stop app worker media-worker scheduler
-docker compose -f docker-compose.prod.yml cp ./sauvegarde/db.dump postgres:/tmp/db.dump
-docker compose -f docker-compose.prod.yml exec postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --single-transaction /tmp/db.dump'
-docker run --rm -v mon-app-prod_media:/data -v "$PWD/sauvegarde:/backup:ro" debian:trixie-slim sh -c 'tar xzf /backup/media.tar.gz -C /data && chown -R 10001:10001 /data'
-docker compose -f docker-compose.prod.yml up -d --wait
+docker compose -f docker-compose.prod.yml cp postgres:/tmp/db.dump "./$dossier/db.dump"
+docker run --rm -v mon-app-prod_media:/data:ro -v "${PWD}/${dossier}:/backup" debian:trixie-slim tar czf /backup/media.tar.gz -C /data .
 
 # Espace disque : taille des volumes, puis des vidéos et du disque vus par l'app
 docker system df -v
 docker compose -f docker-compose.prod.yml exec app sh -c 'du -sh /app/storage/app/videos; df -h /app/storage/app/videos'
 ```
 
+Restauration : **collez le bloc entier d'un coup** (les `throw` n'arrêtent la suite que s'ils sont dans le même bloc `& { … }`). Chaque étape ne se lance que si la précédente a réussi (`$LASTEXITCODE` vaut 0 quand une commande Docker a réussi). Si la base ne peut pas être restaurée, les vidéos ne sont pas touchées et les services redémarrent sur les anciennes données.
+
+```powershell
+& {
+    $dossier = "sauvegarde"   # le dossier à restaurer
+    docker compose -f docker-compose.prod.yml stop app worker media-worker scheduler
+    if ($LASTEXITCODE -ne 0) { throw "Arrêt des services impossible : restauration annulée, rien n'a été modifié." }
+
+    docker compose -f docker-compose.prod.yml cp "./$dossier/db.dump" postgres:/tmp/db.dump
+    if ($LASTEXITCODE -ne 0) {
+        docker compose -f docker-compose.prod.yml up -d --wait
+        throw "Copie de la sauvegarde impossible : rien n'a été modifié, les services ont redémarré sur les anciennes données."
+    }
+
+    docker compose -f docker-compose.prod.yml exec postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --single-transaction /tmp/db.dump'
+    if ($LASTEXITCODE -ne 0) {
+        docker compose -f docker-compose.prod.yml up -d --wait
+        throw "La restauration de la base a échoué : base et vidéos inchangées, les services ont redémarré sur les anciennes données."
+    }
+
+    docker run --rm -v mon-app-prod_media:/data -v "${PWD}/${dossier}:/backup:ro" debian:trixie-slim sh -c 'tar xzf /backup/media.tar.gz -C /data && chown -R 10001:10001 /data'
+    if ($LASTEXITCODE -ne 0) {
+        throw "La base est restaurée mais pas les vidéos. Les services restent ARRÊTÉS : relancez la commande docker run ci-dessus, puis la dernière commande du bloc."
+    }
+
+    docker compose -f docker-compose.prod.yml up -d --wait
+    if ($LASTEXITCODE -ne 0) { throw "Données restaurées, mais les services ne démarrent pas : consultez : docker compose -f docker-compose.prod.yml logs" }
+    "Restauration terminée."
+}
+```
+
 **ATTENTION, la restauration REMPLACE les données actuelles.**
 - `--clean` supprime toutes les tables existantes avant de recréer celles de la sauvegarde : tout ce qui a été ajouté dans la base depuis la sauvegarde est perdu.
-- Les vidéos de l'archive sont **ajoutées** au volume sans le vider : une vidéo envoyée depuis la sauvegarde reste sur le disque comme fichier orphelin (plus aucune ligne de la base n'y renvoie, elle prend de la place pour rien).
-- Avant de restaurer, faites **d'abord une sauvegarde de l'état actuel** avec les commandes de sauvegarde, dans **un autre dossier** (par exemple `sauvegarde-avant-restauration` à la place de `sauvegarde`) : une deuxième sauvegarde dans le même dossier écraserait la première, celle que vous voulez restaurer.
-- Il faut arrêter `app`, `worker`, `media-worker` et `scheduler` avant (première commande) : ils écrivent dans la base et dans le volume ; `postgres` reste démarré. La dernière commande les redémarre et attend qu'ils soient prêts.
-- `--single-transaction` (qui implique `--exit-on-error`) fait tout ou rien : à la première erreur, `pg_restore` s'arrête et annule tout, la base garde son état d'avant. Si la commande affiche une erreur, ne continuez pas : corrigez, puis relancez.
+- Les vidéos de l'archive sont **ajoutées** au volume sans le vider : une vidéo envoyée après la sauvegarde reste sur le disque comme fichier orphelin (plus aucune ligne de la base n'y renvoie, elle prend de la place pour rien).
+- Avant de restaurer, faites **d'abord une sauvegarde de l'état actuel** avec les commandes de sauvegarde, dans **un autre dossier** (changez `$dossier = "sauvegarde"` en `$dossier = "sauvegarde-avant-restauration"` dans le bloc de sauvegarde, puis remettez-le pour restaurer) : une deuxième sauvegarde dans le même dossier écraserait la première, celle que vous voulez restaurer.
+- Le bloc arrête d'abord `app`, `worker`, `media-worker` et `scheduler` : ils écrivent dans la base et dans le volume ; `postgres` reste démarré. La dernière commande les redémarre et attend qu'ils soient prêts.
+- `--single-transaction` (qui implique `--exit-on-error`) fait tout ou rien : à la première erreur, `pg_restore` s'arrête et annule tout, la base garde son état d'avant. Dans ce cas le bloc s'arrête (les vidéos ne sont pas touchées) et redémarre les services sur les anciennes données.
 
 Les dossiers `sauvegarde*` contiennent des données personnelles : ne les versionnez pas et copiez-les hors de la machine.
 
