@@ -22,8 +22,12 @@ pub fn routes(route: &mut Router) {
         route
             .post("/videos", videos::store)
             .middleware(Throttle::per_hour(10).bucket("video-uploads"));
-        route.get("/videos/{video:public_id}", videos::show);
     });
+
+    // Publiques : la policy décide, et refuse toujours par un 404 (jamais une redirection).
+    route.get("/videos/{video:public_id}", videos::show);
+    route.get("/videos/{video:public_id}/stream", videos::stream);
+    route.get("/videos/{video:public_id}/poster", videos::poster);
 
     route.fallback(async || laravel::abort(404));
 }
