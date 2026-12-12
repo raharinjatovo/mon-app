@@ -72,13 +72,18 @@ async fn a_user_can_upload_a_video(app: Application) -> laravel::Result<()> {
         .attach("video", Attachment::from_path("tests/fixtures/tiny.mp4"))
         .await;
 
-    let video = Video::first_where(Video::user_id.eq(user.id as u64)).await?.expect("la ligne vidéo n'a pas été créée");
+    let video = Video::first_where(Video::user_id.eq(user.id as u64))
+        .await?
+        .expect("la ligne vidéo n'a pas été créée");
     response.assert_redirect_to(format!("/videos/{}", video.public_id));
 
     assert_eq!(video.user_id, user.id as u64);
     assert_eq!(video.status, VideoStatus::Processing);
     assert_eq!(video.caption.as_deref(), Some("Mon premier reel"));
-    assert_eq!(video.size_bytes, std::fs::metadata("tests/fixtures/tiny.mp4")?.len() as i64);
+    assert_eq!(
+        video.size_bytes,
+        std::fs::metadata("tests/fixtures/tiny.mp4")?.len() as i64
+    );
 
     // Le fichier est stocké sous `{public_id}/upload`, jamais sous le nom du client.
     let paths = VideoPaths::for_video(&video.public_id);
@@ -87,9 +92,7 @@ async fn a_user_can_upload_a_video(app: Application) -> laravel::Result<()> {
 
     // Le job part sur la file `media` (celle déclarée par `#[job(queue = "media")]`).
     queue.assert_pushed_times::<ProcessVideo>(1);
-    queue.assert_pushed_where::<ProcessVideo>(|job| {
-        job.video_id == video.id as u64 && job.queue() == "media"
-    });
+    queue.assert_pushed_where::<ProcessVideo>(|job| job.video_id == video.id as u64 && job.queue() == "media");
 
     Ok(())
 }
@@ -236,7 +239,7 @@ async fn the_storage_quota_is_per_user(app: Application) -> laravel::Result<()> 
     let _queue = queue::fake();
     let user = User::factory().create().await?;
     let other = User::factory().create().await?;
-    seed_videos(&other, STORAGE_LIMIT + 1000,|| Video::factory().ready()).await?;
+    seed_videos(&other, STORAGE_LIMIT + 1000, || Video::factory().ready()).await?;
 
     app.post("/videos")
         .acting_as(&user)
@@ -253,7 +256,7 @@ async fn failed_videos_do_not_count_toward_storage(app: Application) -> laravel:
     let _disk = storage::fake(VIDEOS_DISK)?;
     let _queue = queue::fake();
     let user = User::factory().create().await?;
-    seed_videos(&user, STORAGE_LIMIT + 1000,|| Video::factory().failed()).await?;
+    seed_videos(&user, STORAGE_LIMIT + 1000, || Video::factory().failed()).await?;
 
     app.post("/videos")
         .acting_as(&user)

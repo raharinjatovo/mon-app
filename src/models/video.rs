@@ -72,11 +72,7 @@ impl VideoFactory {
     }
 
     pub fn failed(self) -> Self {
-        self.state(|video, _| {
-            video
-                .status(VideoStatus::Failed)
-                .failure_reason("unreadable video")
-        })
+        self.state(|video, _| video.status(VideoStatus::Failed).failure_reason("unreadable video"))
     }
 
     pub fn hidden(self) -> Self {
