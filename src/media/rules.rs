@@ -6,6 +6,7 @@ pub const MAX_SIDE_PX: u32 = 1920;
 /// Raison pour laquelle une vidéo est refusée.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rejection {
+    UnsupportedContainer(String),
     UnsupportedVideoCodec(String),
     UnsupportedAudioCodec(String),
     TooManyStreams,
@@ -17,6 +18,9 @@ impl Rejection {
     /// Message lisible, en français, à montrer à l'utilisateur.
     pub fn user_message(&self) -> String {
         match self {
+            Rejection::UnsupportedContainer(_) => {
+                "Ce fichier n'est pas un MP4 ou un MOV : seuls ces conteneurs sont pris en charge.".to_string()
+            }
             Rejection::UnsupportedVideoCodec(codec) if is_hevc(codec) => {
                 "Ce format vidéo (HEVC) n'est pas encore pris en charge. Sur iPhone : Réglages › Appareil photo › Formats › « Le plus compatible », puis filme à nouveau.".to_string()
             }
@@ -45,6 +49,10 @@ fn is_hevc(codec: &str) -> bool {
 
 /// Vérifie qu'une vidéo respecte les règles de la plateforme.
 pub fn check(report: &ProbeReport) -> Result<(), Rejection> {
+    // ffprobe choisit le démultiplexeur d'après le contenu : seul le conteneur MP4/MOV est accepté.
+    if !report.format_name.starts_with("mov,mp4") {
+        return Err(Rejection::UnsupportedContainer(report.format_name.clone()));
+    }
     if report.video_codecs.len() > 1 || report.audio_codecs.len() > 1 {
         return Err(Rejection::TooManyStreams);
     }

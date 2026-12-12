@@ -3,7 +3,9 @@
 //! Chaque fonction reçoit des chemins de fichiers **locaux** (jamais des chemins du disque
 //! `videos`) et passe les arguments un par un, sans shell. `-protocol_whitelist file` empêche
 //! ffmpeg d'ouvrir autre chose qu'un fichier local (pas de `http:`, `concat:`…), même si le
-//! contenu du fichier envoyé le demande.
+//! contenu du fichier envoyé le demande. `-f mov` impose en plus le démultiplexeur MP4/MOV : sans
+//! lui, ffmpeg devine le format d'après le contenu et un faux « MP4 » pourrait être lu comme une
+//! playlist qui référence d'autres fichiers locaux.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -28,6 +30,8 @@ pub async fn probe(path: &Path) -> laravel::Result<String> {
             "json",
             "-show_format",
             "-show_streams",
+            "-f",
+            "mov",
         ],
         &[path],
     ))
@@ -42,7 +46,16 @@ pub async fn probe(path: &Path) -> laravel::Result<String> {
 /// pour que la lecture démarre avant la fin du téléchargement.
 pub async fn remux_faststart(src: &Path, dst: &Path) -> laravel::Result<()> {
     let mut args = command(
-        &["ffmpeg", "-nostdin", "-y", "-protocol_whitelist", "file", "-i"],
+        &[
+            "ffmpeg",
+            "-nostdin",
+            "-y",
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "mov",
+            "-i",
+        ],
         &[src],
     );
     args.extend(
@@ -84,6 +97,8 @@ pub async fn extract_poster(src: &Path, dst: &Path, at_ms: u64) -> laravel::Resu
             "file",
             "-ss",
             &seek,
+            "-f",
+            "mov",
             "-i",
         ],
         &[src],
