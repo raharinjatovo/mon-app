@@ -7,7 +7,9 @@ node_modules
 public/build
 public/hot
 storage/framework/sessions
+storage/app/videos
 .cargo/config.local.toml
 .superpowers
 docs
 .claude
+sauvegarde*

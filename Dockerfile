@@ -19,14 +19,15 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 FROM debian:trixie-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=builder /usr/local/bin/mon-app ./mon-app
 COPY --from=assets /app/public ./public
 COPY resources/views ./resources/views
 COPY storage ./storage
-RUN groupadd --system --gid 10001 app \
+RUN mkdir -p /app/storage/app/videos \
+    && groupadd --system --gid 10001 app \
     && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app \
     && chown -R app:app /app/storage
 USER app
