@@ -50,15 +50,40 @@ Les vidéos envoyées vivent dans le volume Docker `media` (monté sur `/app/sto
 
 Les commandes ci-dessous sont pour **PowerShell** (Windows), depuis la racine du projet. Elles n'utilisent aucune redirection `>` (PowerShell abîme les fichiers binaires) : les fichiers sont copiés avec `docker compose cp` ou écrits par un conteneur. Le projet Compose s'appelle `mon-app-prod`, donc le volume est `mon-app-prod_media`. Le dossier de sauvegarde est la variable `$dossier` : c'est la seule ligne à changer pour sauvegarder ailleurs.
 
-```powershell
-# Sauvegarde : base de données (format compressé) puis volume media
-$dossier = "sauvegarde"
-New-Item -ItemType Directory -Force $dossier | Out-Null
-docker compose -f docker-compose.prod.yml exec postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f /tmp/db.dump'
-docker compose -f docker-compose.prod.yml cp postgres:/tmp/db.dump "./$dossier/db.dump"
-docker run --rm -v mon-app-prod_media:/data:ro -v "${PWD}/${dossier}:/backup" debian:trixie-slim tar czf /backup/media.tar.gz -C /data .
+Sauvegarde : **collez le bloc entier d'un coup**, comme pour la restauration. Le `media-worker` est arrêté pendant la copie, pour que la base et les vidéos soient figées au même instant (sans cela, une vidéo qui vient d'être traitée pourrait se retrouver dans l'une des deux copies seulement). L'arrêt attend la fin de la vidéo en cours (7 minutes au plus). Il est **toujours** redémarré à la fin, même si la sauvegarde a échoué ; les envois restent possibles et seront traités dès le redémarrage. La base est sauvegardée avant les vidéos : un fichier envoyé entre les deux n'est qu'un fichier de trop, sans danger.
 
-# Espace disque : taille des volumes, puis des vidéos et du disque vus par l'app
+```powershell
+& {
+    $dossier = "sauvegarde"
+    New-Item -ItemType Directory -Force $dossier | Out-Null
+    docker compose -f docker-compose.prod.yml stop media-worker
+    if ($LASTEXITCODE -ne 0) { throw "Arrêt du media-worker impossible : sauvegarde annulée, rien n'a été copié." }
+
+    # La sauvegarde : chaque étape ne se lance que si la précédente a réussi.
+    $erreur = $null
+    docker compose -f docker-compose.prod.yml exec postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f /tmp/db.dump'
+    if ($LASTEXITCODE -ne 0) { $erreur = "La sauvegarde de la base a échoué." }
+    if (-not $erreur) {
+        docker compose -f docker-compose.prod.yml cp postgres:/tmp/db.dump "./$dossier/db.dump"
+        if ($LASTEXITCODE -ne 0) { $erreur = "La copie de la sauvegarde de la base a échoué." }
+    }
+    if (-not $erreur) {
+        docker run --rm -v mon-app-prod_media:/data:ro -v "${PWD}/${dossier}:/backup" debian:trixie-slim tar czf /backup/media.tar.gz -C /data .
+        if ($LASTEXITCODE -ne 0) { $erreur = "La sauvegarde des vidéos a échoué." }
+    }
+
+    # Nettoyage et redémarrage : toujours, que la sauvegarde ait réussi ou non.
+    docker compose -f docker-compose.prod.yml exec postgres rm -f /tmp/db.dump
+    docker compose -f docker-compose.prod.yml start media-worker
+    if ($LASTEXITCODE -ne 0) { throw "$erreur Le media-worker ne redémarre pas : consultez : docker compose -f docker-compose.prod.yml logs media-worker" }
+    if ($erreur) { throw "$erreur Le media-worker a redémarré ; la sauvegarde est incomplète, ne vous y fiez pas." }
+    "Sauvegarde terminée."
+}
+```
+
+Espace disque : taille des volumes, puis des vidéos et du disque vus par l'app.
+
+```powershell
 docker system df -v
 docker compose -f docker-compose.prod.yml exec app sh -c 'du -sh /app/storage/app/videos; df -h /app/storage/app/videos'
 ```
@@ -73,12 +98,15 @@ Restauration : **collez le bloc entier d'un coup** (les `throw` n'arrêtent la s
 
     docker compose -f docker-compose.prod.yml cp "./$dossier/db.dump" postgres:/tmp/db.dump
     if ($LASTEXITCODE -ne 0) {
+        docker compose -f docker-compose.prod.yml exec postgres rm -f /tmp/db.dump
         docker compose -f docker-compose.prod.yml up -d --wait
         throw "Copie de la sauvegarde impossible : rien n'a été modifié, les services ont redémarré sur les anciennes données."
     }
 
     docker compose -f docker-compose.prod.yml exec postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --single-transaction /tmp/db.dump'
-    if ($LASTEXITCODE -ne 0) {
+    $restauration = $LASTEXITCODE
+    docker compose -f docker-compose.prod.yml exec postgres rm -f /tmp/db.dump
+    if ($restauration -ne 0) {
         docker compose -f docker-compose.prod.yml up -d --wait
         throw "La restauration de la base a échoué : base et vidéos inchangées, les services ont redémarré sur les anciennes données."
     }
