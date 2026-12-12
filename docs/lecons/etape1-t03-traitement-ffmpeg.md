@@ -15,32 +15,32 @@ Rappels de la leçon 1 : **struct**, **enum**, **`Option<T>`**, **`Result` / `?`
 - L5-7 : les trois modules existants (`paths`, `probe`, `rules`).
 
 ## `src/media/ffmpeg.rs` : lancer les programmes
-- L1-6 `//!` : explique le rôle du fichier. `-protocol_whitelist file` interdit à ffmpeg d'ouvrir autre chose qu'un fichier local : un fichier malveillant ne peut pas lui faire télécharger une URL.
-- L8 `use std::ffi::OsString;` : un `OsString` est un texte « du système d'exploitation » (un chemin Windows n'est pas toujours de l'UTF-8). Les arguments d'un processus sont de ce type.
-- L9 `use std::path::Path;` : le type d'un **chemin emprunté** (comme `&str` pour un texte). *(ownership / `&`)*
-- L11 `use laravel::prelude::*;` : importe les outils courants du framework, dont `30.seconds()` (écrire une durée avec un nombre).
-- L12 `use laravel::process::Process;` : le constructeur de commande du framework.
-- L14-18 : documentation de `probe`. Un code de sortie non nul de ffprobe signifie « fichier illisible » : ce n'est pas une panne, c'est une réponse.
-- L19 `pub async fn probe(path: &Path) -> laravel::Result<String>` : fonction **asynchrone** (elle attend la fin du processus). Elle **emprunte** le chemin (`&Path`, on ne le consomme pas) et renvoie un `Result` : soit le JSON (`String`), soit une erreur.
-- L20-33 `Process::new(command(&[...], &[path]))` : construit la commande. Chaque argument est un élément distinct : **pas de shell**, donc aucune injection possible, même si un nom de fichier contenait des espaces ou des `;`.
-- L21-31 : les options de ffprobe : `-v error` (peu de bruit), `-protocol_whitelist file`, sortie `json`, avec le format et les flux.
-- L32 `&[path]` : le chemin, ajouté en dernier.
-- L34 `.timeout(30.seconds())` : si ffprobe dépasse 30 s, il est arrêté et on obtient une erreur.
-- L35-36 `.run().await?` : lance et attend. Le **`?`** renvoie l'erreur à l'appelant (programme introuvable, délai dépassé) ; sinon on garde le résultat. Contrairement aux fonctions suivantes, on **n'appelle pas** `ensure_successful()` : un code ≠ 0 n'est pas une erreur ici.
-- L38 `Ok(result.output().into_owned())` : renvoie la sortie standard (le JSON) en `String` possédée (`Ok(...)` = « tout va bien, voici la valeur »).
-- L41-42 : documentation : `-c copy` copie les pistes sans ré-encoder, `+faststart` met l'index au début du fichier pour que la lecture commence avant la fin du téléchargement.
-- L43 `pub async fn remux_faststart(src: &Path, dst: &Path) -> laravel::Result<()>` : deux chemins empruntés ; renvoie `Result<()>` : `Ok(())` = « fait, rien à rendre ».
-- L44-47 `let mut args = command(...)` : début de la liste d'arguments. `mut` car on va ajouter des éléments. Les options `-nostdin` (ne jamais attendre le clavier), `-y` (écraser la sortie), `-i` + la source.
-- L48-62 `args.extend(...)` : ajoute la suite : `-map 0:v:0` (première piste vidéo), `-map 0:a:0?` (première piste audio, **si elle existe** : le `?` la rend facultative), `-c copy`, `-map_metadata -1` (efface les métadonnées : lieu GPS, appareil…), `-movflags +faststart`. `.map(OsString::from)` convertit chaque texte en `OsString`.
-- L63 `args.push(dst.into());` : le fichier de sortie, en dernier.
-- L65-69 : lance avec un délai de 60 s ; cette fois `.ensure_successful()?` transforme un code de sortie ≠ 0 en **erreur** : l'erreur remonte, le job sera retenté.
-- L71 `Ok(())` : succès.
-- L74-75 `extract_poster(src, dst, at_ms: u64)` : `u64` = entier positif 64 bits (millisecondes).
-- L76 `format!("{}.{:03}", at_ms / 1000, at_ms % 1000)` : fabrique « secondes.millisecondes », par exemple 1000 donne `1.000`, 400 donne `0.400`. `/` = division entière, `%` = reste, `{:03}` = 3 chiffres complétés par des zéros.
-- L78-90 : début de commande : `-ss <instant>` placé **avant** `-i` (saut rapide), puis la source.
-- L91 : `-frames:v 1` (une seule image), `-vf scale=-2:480` (480 px de haut, largeur proportionnelle et paire).
-- L92 : le fichier de sortie. L94-100 : exécution, délai 60 s, erreur si code ≠ 0.
-- L103-108 `fn command(texts: &[&str], paths: &[&Path]) -> Vec<OsString>` : petite fonction **privée** (sans `pub`, invisible hors du fichier) qui assemble la liste. `&[&str]` = emprunt d'une suite de textes empruntés. L105 `texts.iter().map(OsString::from).collect()` convertit chaque texte et rassemble en `Vec` (liste). L106 ajoute les chemins. L107 renvoie la liste.
+- L1-8 `//!` : explique le rôle du fichier. `-protocol_whitelist file` interdit à ffmpeg d'ouvrir autre chose qu'un fichier local : un fichier malveillant ne peut pas lui faire télécharger une URL. **`-f mov`** (L6-8) fixe le *démultiplexeur* (le lecteur de conteneur) : sans lui, ffmpeg et ffprobe devinent le format d'après le **contenu** ; un fichier texte déguisé en MP4 pourrait être lu comme une playlist qui pointe vers d'autres fichiers locaux. Le démultiplexeur `mov` lit les MP4 comme les MOV.
+- L10 `use std::ffi::OsString;` : un `OsString` est un texte « du système d'exploitation » (un chemin Windows n'est pas toujours de l'UTF-8). Les arguments d'un processus sont de ce type.
+- L11 `use std::path::Path;` : le type d'un **chemin emprunté** (comme `&str` pour un texte). *(ownership / `&`)*
+- L13 `use laravel::prelude::*;` : importe les outils courants du framework, dont `30.seconds()` (écrire une durée avec un nombre).
+- L14 `use laravel::process::Process;` : le constructeur de commande du framework.
+- L16-20 : documentation de `probe`. Un code de sortie non nul de ffprobe signifie « fichier illisible » : ce n'est pas une panne, c'est une réponse.
+- L21 `pub async fn probe(path: &Path) -> laravel::Result<String>` : fonction **asynchrone** (elle attend la fin du processus). Elle **emprunte** le chemin et renvoie un `Result` : soit le JSON (`String`), soit une erreur.
+- L22-37 `Process::new(command(&[...], &[path]))` : construit la commande. Chaque argument est un élément distinct : **pas de shell**, donc aucune injection possible, même si un nom de fichier contenait des espaces ou des `;`.
+- L23-35 : les options de ffprobe : `-v error` (peu de bruit), `-protocol_whitelist file`, sortie `json`, avec le format et les flux, puis `-f mov` (L33-34) : l'option est placée **juste avant le fichier** pour qu'elle s'applique à lui.
+- L36 `&[path]` : le chemin, ajouté en dernier.
+- L38 `.timeout(30.seconds())` : si ffprobe dépasse 30 s, il est arrêté et on obtient une erreur.
+- L39-40 `.run().await?` : lance et attend. Le **`?`** renvoie l'erreur à l'appelant (programme introuvable, délai dépassé). Contrairement aux fonctions suivantes, on **n'appelle pas** `ensure_successful()` : un code ≠ 0 n'est pas une erreur ici.
+- L42 `Ok(result.output().into_owned())` : renvoie la sortie standard (le JSON) en `String` possédée.
+- L45-46 : documentation : `-c copy` copie les pistes sans ré-encoder, `+faststart` met l'index au début du fichier pour que la lecture commence avant la fin du téléchargement.
+- L47 `pub async fn remux_faststart(src: &Path, dst: &Path) -> laravel::Result<()>` : deux chemins empruntés ; `Ok(())` = « fait, rien à rendre ».
+- L48-60 `let mut args = command(...)` : début de la liste d'arguments (`mut` car on va ajouter des éléments). Les options `-nostdin` (ne jamais attendre le clavier), `-y` (écraser la sortie), `-protocol_whitelist file`, **`-f mov`** (L55-56) puis `-i` et la source.
+- L61-75 `args.extend(...)` : ajoute la suite : `-map 0:v:0` (première piste vidéo), `-map 0:a:0?` (première piste audio, **si elle existe**), `-c copy`, `-map_metadata -1` (efface les métadonnées *globales* : lieu GPS, appareil…), `-movflags +faststart`. `.map(OsString::from)` convertit chaque texte en `OsString`.
+  - **La rotation survit** : la rotation d'une vidéo de téléphone est une *matrice d'affichage* attachée à la **piste** (donnée annexe de flux), pas une métadonnée globale. `-map_metadata -1` ne l'efface donc pas et `-c copy` la recopie telle quelle ; on l'a vérifié avec ffmpeg 9.1 : un fichier à -90° ressort de la commande avec `rotation -90`. Le lecteur redresse donc la vidéo, et le site enregistre les dimensions *affichées* (voir `probe.rs`).
+- L76 `args.push(dst.into());` : le fichier de sortie, en dernier.
+- L78-82 : lance avec un délai de 60 s ; `.ensure_successful()?` transforme un code de sortie ≠ 0 en **erreur** : elle remonte, le job sera retenté.
+- L84 `Ok(())` : succès.
+- L88 `extract_poster(src, dst, at_ms: u64)` : `u64` = entier positif 64 bits (millisecondes).
+- L89 `format!("{}.{:03}", at_ms / 1000, at_ms % 1000)` : fabrique « secondes.millisecondes » (1000 donne `1.000`, 400 donne `0.400`).
+- L91-105 : début de commande : `-ss <instant>` placé **avant** `-i` (saut rapide), puis `-f mov` (L100-101) et la source.
+- L106 : `-frames:v 1` (une seule image), `-vf scale=-2:480` (480 px de haut, largeur proportionnelle et paire). L107 : le fichier de sortie. L109-113 : exécution, délai 60 s, erreur si code ≠ 0.
+- L118-124 `fn command(texts: &[&str], paths: &[&Path]) -> Vec<OsString>` : petite fonction **privée** qui assemble la liste : convertit chaque texte, rassemble en `Vec`, ajoute les chemins, renvoie la liste.
 
 ## `src/jobs/mod.rs`
 - `mod process_video;` : charge le fichier du job (privé : seul le dossier `jobs` le voit).
@@ -73,34 +73,35 @@ Rappels de la leçon 1 : **struct**, **enum**, **`Option<T>`**, **`Result` / `?`
 - L66 `fn chunks_of(mut file: tokio::fs::File) -> impl Stream<Item = std::io::Result<Bytes>> + Send + 'static` : renvoie « quelque chose qui est un flux de morceaux d'octets ». `impl Stream` cache le type exact ; `Send + 'static` exigés par le disque (le flux peut changer de fil d'exécution et ne doit emprunter rien de local). Le fichier est **possédé** par le flux (`file` passé par valeur).
 - L67-76 `try_stream! { ... }` : on écrit une boucle et chaque `yield` produit un morceau. L68 : un tampon de 64 Kio. L70 : lit jusqu'à 64 Kio. L71-73 : 0 octet lu = fin du fichier, on sort. L74 : `yield` envoie les octets lus (copie de la partie utile `&buffer[..read]`). Le `?` de L70 place l'erreur dans le flux.
 
-### `mark_failed`
-- L81 `pub async fn mark_failed(video_id: u64, reason: &str) -> laravel::Result<()>` : publique, car le hook `failed()` et les tests s'en servent.
-- L82-84 `let Some(mut video) = ... else { return Ok(()); };` : « si la vidéo existe, je la nomme `video`, sinon je m'arrête avec `Ok(())` ». `find` renvoie `Option` : `None` = introuvable. *(Option)* `as i64` convertit l'identifiant du job (`u64`) au type de la colonne (`i64`).
-- L85-87 : si la vidéo n'est plus `Processing` (déjà prête, par exemple), on ne touche à rien. `!=` compare deux variantes de l'**enum** `VideoStatus`.
-- L89 : calcule le chemin de l'envoi brut avant de modifier la vidéo.
-- L90-94 `update!(video { ... }).await?` : écrit `status = Failed` et la raison (`Some(...)` : colonne facultative remplie).
-- L95 : supprime `upload` du disque : le quota de l'utilisateur est libéré.
+### `delete_quietly` et `mark_failed`
+- L79-87 `delete_quietly(disk, path)` : supprime un fichier **sans jamais renvoyer d'erreur**. Si la suppression échoue, `tracing::warn!` l'écrit dans les logs et la fonction rend la main. Pourquoi : dans un nettoyage, une erreur de suppression ne doit ni **masquer l'échec d'origine** (la vraie raison pour laquelle la vidéo est en échec) ni faire **rejouer le job en boucle**.
+- L94 `pub async fn mark_failed(video_id: u64, reason: &str) -> laravel::Result<()>` : publique, car le hook `failed()` et les tests s'en servent.
+- L95-97 `let Some(mut video) = ... else { return Ok(()); };` : « si la vidéo existe, je la nomme `video`, sinon je m'arrête avec `Ok(())` ». `as i64` convertit l'identifiant du job (`u64`) au type de la colonne.
+- L98-100 : si la vidéo n'est plus `Processing` (déjà prête, par exemple), on ne touche à rien.
+- L102 : calcule les chemins des fichiers avant de modifier la vidéo.
+- L103-107 `update!(video { ... }).await?` : écrit `status = Failed` et la raison. C'est la **seule** étape qui peut renvoyer une erreur, et elle passe en premier : l'état de la base est juste avant tout nettoyage.
+- L109-116 : récupère le disque ; s'il est indisponible, on journalise et on saute le nettoyage. L111-113 : pour chacun des trois fichiers, `upload` (le quota est libéré), `video.mp4` et `poster.jpg` (ceux d'une tentative précédente qui aurait copié des fichiers avant d'échouer), on appelle `delete_quietly`. Un fichier qui n'existe pas n'est pas une erreur.
 
 ### Le job
-- L100-103 `#[derive(Queueable)] pub struct ProcessVideo { pub video_id: u64 }` : le job ne transporte que l'identifiant ; le modèle est relu au moment de l'exécution (il a pu changer entre-temps).
-- L105 `#[job(tries = 3, backoff = [10.seconds(), 1.minutes()], timeout = 2.minutes(), queue = "media")]` : 3 tentatives, attente de 10 s puis 1 min entre elles, 2 min maximum par tentative, file `media`.
-- L107 `pub async fn handle(self)` : appelée par le worker. `self` : le job est consommé.
-- L108-110 : vidéo introuvable : `Ok(())`, rien à faire. L111-113 : vidéo supprimée (`deleted_at` rempli) : on s'arrête sans rien lancer.
-- L115-117 : le disque, les chemins, le dossier temporaire (`?` : erreur si la création échoue).
-- L118-122 : trois chemins locaux (l'envoi, la sortie, l'affiche), regroupés en un **tuple** `(a, b, c)` déstructuré dans trois variables.
-- L124 : copie `upload` vers le dossier temporaire.
-- L126-134 : analyse. L127 lance ffprobe. L128 transforme le JSON en rapport (`from_ffprobe_json`) ; `map_err` remplace l'erreur par le message « pas une vidéo lisible » ; `and_then` enchaîne avec `rules::check`, dont le refus devient un texte lisible (`user_message()`). Résultat : `verdict` est `Ok(rapport)` ou `Err(texte)`. *(Result)*
-- L135-138 `match verdict`: sur `Err(reason)`, on marque la vidéo `failed` et **on termine avec `Ok(())`** (`return ...`) : un refus est définitif, inutile de réessayer.
-- L141-142 : remux puis affiche (à l'instant `poster_time_ms`). Un `?` : si ffmpeg plante ou dépasse 60 s, l'erreur remonte et le worker retentera.
-- L143-144 : envoie les deux fichiers au disque. L145 : taille de `video.mp4` mesurée sur le disque.
-- L148-153 : **relecture** de la vidéo. `current.filter(|video| video.deleted_at.is_none())` garde la vidéo seulement si elle n'est pas supprimée. Sinon (`else`), on efface les fichiers produits et on s'arrête : un utilisateur a pu supprimer sa vidéo pendant le traitement.
-- L155-163 : met à jour durée, dimensions et taille, remet `failure_reason` à `None`, puis passe `status` à `Ready`. `as i32` convertit un entier vers le type de la colonne.
-- L164 : supprime `upload`. L166 : `Ok(())`.
-- L169-173 `async fn failed(self, error: &laravel::Error)` : hook appelé quand le job a définitivement échoué (3 tentatives épuisées). L170 consigne l'erreur dans les logs ; L172 marque la vidéo `failed` avec « La préparation de la vidéo a échoué. Réessaie plus tard. ».
+- L121-124 `#[derive(Queueable)] pub struct ProcessVideo { pub video_id: u64 }` : le job ne transporte que l'identifiant ; le modèle est relu au moment de l'exécution.
+- L126 `#[job(tries = 3, backoff = [10.seconds(), 1.minutes()], timeout = 3.minutes(), queue = "media")]` : 3 tentatives, attente de 10 s puis 1 min entre elles, **3 min maximum par tentative**, file `media`. Pourquoi 3 : ffprobe (30 s) + remux (60 s) + affiche (60 s) = 2 min 30 de processus au pire, plus les copies de fichiers ; 2 minutes ne suffisaient pas.
+- L128 `pub async fn handle(self)` : appelée par le worker. `self` : le job est consommé.
+- L129-131 : vidéo introuvable : `Ok(())`. L132-134 : vidéo supprimée (`deleted_at` rempli) : on s'arrête sans rien lancer.
+- L136-137 : le disque et les chemins.
+- L139-144 : **message livré deux fois**. Une file d'attente peut remettre un job déjà traité. Si la vidéo n'est plus `Processing` (prête ou en échec), on retire un éventuel `upload` resté en place (sans erreur) et on termine avec `Ok(())` : **ffmpeg ne tourne pas**.
+- L146 : dossier temporaire (`?` : erreur si la création échoue).
+- L147-151 : trois chemins locaux (l'envoi, la sortie, l'affiche), regroupés en un **tuple** déstructuré.
+- L153 : copie `upload` vers le dossier temporaire.
+- L155-167 : analyse. L156 lance ffprobe. L157-158 transforme le JSON en rapport ; `map_err` remplace l'erreur par le message « pas une vidéo lisible » ; `and_then` enchaîne avec `rules::check` (conteneur, codecs, durée, taille), dont le refus devient un texte lisible. `verdict` est `Ok(rapport)` ou `Err(texte)`. L164-167 : sur `Err(reason)`, on marque la vidéo `failed` et **on termine** : un refus est définitif, inutile de réessayer.
+- L169-171 : remux puis affiche. Un `?` : si ffmpeg plante ou dépasse 60 s, l'erreur remonte et le worker retentera.
+- L172-174 : envoie les deux fichiers au disque, puis mesure `video.mp4`.
+- L176-182 : **relecture** de la vidéo. Si elle a été supprimée entre-temps, on efface les fichiers produits et on s'arrête.
+- L184-192 : met à jour durée, dimensions (celles de l'écran, donc après rotation) et taille, puis passe `status` à `Ready`. L193 : supprime `upload`. L195 : `Ok(())`.
+- L198-202 `async fn failed(self, error: &laravel::Error)` : hook appelé quand le job a définitivement échoué (3 tentatives épuisées). L199 consigne l'erreur ; L201 marque la vidéo `failed` avec « La préparation de la vidéo a échoué. Réessaie plus tard. ».
 
 ## `tests/process_video.rs` : les tests
 Principe : pas de vrai ffmpeg dans `cargo test`. `process::fake()` remplace les processus ; `storage::fake("videos")` remplace le disque par un dossier temporaire isolé.
-- L1-6 : imports. L8-10 : les fixtures ffprobe de la tâche 1 lues à la compilation (`include_str!`), servant de « fausse sortie » ffprobe. L12-14 : les messages attendus, textuels.
+- L1-6 : imports. L8-10 : les fixtures ffprobe de la tâche 1 lues à la compilation (`include_str!`), servant de « fausse sortie » ffprobe. L12-15 : les messages attendus, textuels.
 - L18-25 `fake_ffmpeg_output` : **le faux ffmpeg ne crée aucun fichier**. Le framework accepte une fonction pour répondre à une commande : on y écrit nous-mêmes le dernier argument (le fichier de sortie), comme ferait ffmpeg. Le job trouve ainsi de vrais fichiers à copier. `.expect("...")` = « panique avec ce message si `Err`/`None` » (acceptable dans un test).
 - L27-32 `fake_processes` : `ffprobe *` renvoie le JSON donné, `ffmpeg *` appelle la fonction ci-dessus ; `*` remplace n'importe quel texte. `prevent_stray_processes()` fait échouer toute autre commande imprévue.
 - L36-38 `runs_of` : compte les lancements d'un programme. Les assertions du framework comparent la ligne **entière** (sans jokers), d'où ce petit outil.
@@ -112,6 +113,13 @@ Principe : pas de vrai ffmpeg dans `cargo test`. `process::fake()` remplace les 
 - L133-151 `a_deleted_video_is_not_processed` : vidéo supprimée : `assert_nothing_ran` (aucun processus), statut resté `Processing`.
 - L153-182 `an_ffmpeg_crash_is_retried` : ffmpeg sort avec le code 1. `handle` renvoie `Err` (donc nouvelle tentative), la vidéo reste `Processing`, `upload` est conservé pour la tentative suivante, et le **dossier temporaire a bien été supprimé** (`Drop`, L174-180).
 - L184-197 `giving_up_marks_the_video_failed_and_frees_the_upload` : le framework ne permet pas de fabriquer à la main l'objet `Attempt` nécessaire pour appeler `failed()`. Le test appelle donc `mark_failed`, que `failed()` appelle : `Failed`, raison enregistrée, `upload` supprimé.
+- `every_media_command_pins_the_mov_demuxer` : les trois commandes lancées (ffprobe, remux, affiche) ont `-f mov` **juste avant le fichier d'entrée** (le dernier argument pour ffprobe, celui qui suit `-i` pour ffmpeg).
+- `a_non_mp4_container_fails_before_ffmpeg_runs` : ffprobe répond `hls` : la vidéo passe en `Failed` avec le message « pas un MP4 ou un MOV », `upload` est supprimé, ffmpeg n'est jamais lancé.
+- `a_phone_portrait_video_is_stored_with_its_displayed_size` : image 1920×1080 + rotation -90° : la vidéo `Ready` est enregistrée en 1080×1920.
+- `failing_removes_every_file_of_the_video` : après `mark_failed`, `upload`, `video.mp4` et `poster.jpg` ont disparu.
+- `a_failed_delete_never_hides_the_failure_nor_stops_the_cleanup` : on transforme `upload` en dossier non vide pour que sa suppression échoue. `mark_failed` renvoie quand même `Ok`, la vidéo est `Failed` avec la bonne raison, et `video.mp4` et `poster.jpg` sont tout de même supprimés (chaque suppression est indépendante).
+- `a_redelivered_job_for_a_ready_video_does_nothing` : une vidéo `Ready` : aucun processus lancé (`assert_nothing_ran`), l'`upload` oublié est retiré, `video.mp4` reste.
+- `a_redelivered_job_for_a_failed_video_does_nothing` : même chose pour une vidéo `Failed`.
 
 ## À retenir
 - **Ne jamais donner à un programme externe autre chose qu'un fichier local** : on copie, on traite, on rend.

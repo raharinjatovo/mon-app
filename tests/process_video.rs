@@ -8,9 +8,12 @@ use laravel::testing::prelude::*;
 const H264_PORTRAIT: &str = include_str!("fixtures/ffprobe/h264_portrait.json");
 const HEVC: &str = include_str!("fixtures/ffprobe/hevc.json");
 const GARBAGE: &str = include_str!("fixtures/ffprobe/garbage.txt");
+const HLS_PLAYLIST: &str = include_str!("fixtures/ffprobe/hls_playlist.json");
+const ROTATED_SIDE_DATA_MINUS_90: &str = include_str!("fixtures/ffprobe/rotated_side_data_minus90.json");
 
 const IPHONE_MESSAGE: &str = "Ce format vidéo (HEVC) n'est pas encore pris en charge. Sur iPhone : Réglages › Appareil photo › Formats › « Le plus compatible », puis filme à nouveau.";
 const UNREADABLE_MESSAGE: &str = "Ce fichier n'est pas une vidéo lisible.";
+const CONTAINER_MESSAGE: &str = "Ce fichier n'est pas un MP4 ou un MOV : seuls ces conteneurs sont pris en charge.";
 const FAILED_MESSAGE: &str = "La préparation de la vidéo a échoué. Réessaie plus tard.";
 
 /// Le faux ffmpeg ne crée aucun fichier : ce rappel écrit à sa place le dernier argument
@@ -192,6 +195,159 @@ async fn giving_up_marks_the_video_failed_and_frees_the_upload(_app: Application
     let video = Video::find_or_fail(video.id).await?;
     assert_eq!(video.status, VideoStatus::Failed);
     assert_eq!(video.failure_reason.as_deref(), Some(FAILED_MESSAGE));
+    disk.assert_missing(&paths.upload).await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn every_media_command_pins_the_mov_demuxer(_app: Application) -> laravel::Result<()> {
+    let (video, _disk, _paths) = processing_video().await?;
+    let processes = fake_processes(H264_PORTRAIT);
+
+    ProcessVideo {
+        video_id: video.id as u64,
+    }
+    .handle()
+    .await?;
+
+    let ran = processes.ran();
+    assert_eq!(ran.len(), 3, "ffprobe, remux, affiche");
+    for invocation in &ran {
+        let program = invocation.program().to_string_lossy().into_owned();
+        let args: Vec<String> = invocation
+            .arguments()
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        // ffprobe : le fichier est le dernier argument ; ffmpeg : il suit `-i`.
+        let input = if program == "ffprobe" {
+            args.len() - 1
+        } else {
+            args.iter().position(|a| a == "-i").expect("ffmpeg a un -i")
+        };
+        assert!(
+            input >= 2 && args[input - 2] == "-f" && args[input - 1] == "mov",
+            "{program} doit imposer `-f mov` juste avant l'entrée : {args:?}"
+        );
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_non_mp4_container_fails_before_ffmpeg_runs(_app: Application) -> laravel::Result<()> {
+    let (video, disk, paths) = processing_video().await?;
+    let processes = fake_processes(HLS_PLAYLIST);
+
+    ProcessVideo {
+        video_id: video.id as u64,
+    }
+    .handle()
+    .await?;
+
+    let video = Video::find_or_fail(video.id).await?;
+    assert_eq!(video.status, VideoStatus::Failed);
+    assert_eq!(video.failure_reason.as_deref(), Some(CONTAINER_MESSAGE));
+    disk.assert_missing(&paths.upload).await;
+    assert_eq!(runs_of(&processes, "ffmpeg"), 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_phone_portrait_video_is_stored_with_its_displayed_size(_app: Application) -> laravel::Result<()> {
+    let (video, _disk, _paths) = processing_video().await?;
+    let _processes = fake_processes(ROTATED_SIDE_DATA_MINUS_90);
+
+    ProcessVideo {
+        video_id: video.id as u64,
+    }
+    .handle()
+    .await?;
+
+    let video = Video::find_or_fail(video.id).await?;
+    assert_eq!(video.status, VideoStatus::Ready);
+    assert_eq!((video.width, video.height), (Some(1080), Some(1920)));
+    Ok(())
+}
+
+#[laravel::test]
+async fn failing_removes_every_file_of_the_video(_app: Application) -> laravel::Result<()> {
+    let (video, disk, paths) = processing_video().await?;
+    disk.put(&paths.video, "partial-video").await?;
+    disk.put(&paths.poster, "partial-poster").await?;
+
+    mark_failed(video.id as u64, FAILED_MESSAGE).await?;
+
+    let video = Video::find_or_fail(video.id).await?;
+    assert_eq!(video.status, VideoStatus::Failed);
+    disk.assert_missing(&paths.upload).await;
+    disk.assert_missing(&paths.video).await;
+    disk.assert_missing(&paths.poster).await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_delete_never_hides_the_failure_nor_stops_the_cleanup(_app: Application) -> laravel::Result<()> {
+    let (video, disk, paths) = processing_video().await?;
+    // `upload` devient un dossier non vide : le supprimer comme un fichier échoue.
+    disk.delete(&paths.upload).await?;
+    disk.put(&format!("{}/child", paths.upload), "x").await?;
+    disk.put(&paths.video, "partial-video").await?;
+    disk.put(&paths.poster, "partial-poster").await?;
+
+    let outcome = mark_failed(video.id as u64, FAILED_MESSAGE).await;
+
+    assert!(
+        outcome.is_ok(),
+        "une suppression ratée ne doit pas remonter : {outcome:?}"
+    );
+    let video = Video::find_or_fail(video.id).await?;
+    assert_eq!(video.status, VideoStatus::Failed);
+    assert_eq!(video.failure_reason.as_deref(), Some(FAILED_MESSAGE));
+    disk.assert_missing(&paths.video).await;
+    disk.assert_missing(&paths.poster).await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_redelivered_job_for_a_ready_video_does_nothing(_app: Application) -> laravel::Result<()> {
+    let disk = storage::fake(VIDEOS_DISK)?;
+    let video = Video::factory().ready().create().await?;
+    let paths = VideoPaths::for_video(&video.public_id);
+    disk.put(&paths.upload, "leftover-upload").await?;
+    disk.put(&paths.video, "published-video").await?;
+    let processes = fake_processes(H264_PORTRAIT);
+
+    ProcessVideo {
+        video_id: video.id as u64,
+    }
+    .handle()
+    .await?;
+
+    processes.assert_nothing_ran();
+    let video = Video::find_or_fail(video.id).await?;
+    assert_eq!(video.status, VideoStatus::Ready);
+    disk.assert_missing(&paths.upload).await;
+    disk.assert_exists(&paths.video).await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_redelivered_job_for_a_failed_video_does_nothing(_app: Application) -> laravel::Result<()> {
+    let disk = storage::fake(VIDEOS_DISK)?;
+    let video = Video::factory().failed().create().await?;
+    let paths = VideoPaths::for_video(&video.public_id);
+    disk.put(&paths.upload, "leftover-upload").await?;
+    let processes = fake_processes(H264_PORTRAIT);
+
+    ProcessVideo {
+        video_id: video.id as u64,
+    }
+    .handle()
+    .await?;
+
+    processes.assert_nothing_ran();
+    let video = Video::find_or_fail(video.id).await?;
+    assert_eq!(video.status, VideoStatus::Failed);
     disk.assert_missing(&paths.upload).await;
     Ok(())
 }

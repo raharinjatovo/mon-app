@@ -76,8 +76,21 @@ fn chunks_of(mut file: tokio::fs::File) -> impl Stream<Item = std::io::Result<By
     }
 }
 
-/// Passe la vidéo en `failed` avec une raison lisible et supprime l'envoi brut (le quota est
-/// libéré). Ne fait rien si la vidéo n'existe plus ou n'est plus en cours de traitement.
+/// Supprime un fichier du disque sans jamais échouer : une erreur est journalisée, pas renvoyée.
+///
+/// Sert au nettoyage, où un échec de suppression ne doit ni faire perdre l'erreur d'origine ni
+/// relancer le job en boucle.
+async fn delete_quietly(disk: &Disk, path: &str) {
+    if let Err(error) = disk.delete(path).await {
+        tracing::warn!(path, %error, "could not delete a video file during cleanup");
+    }
+}
+
+/// Passe la vidéo en `failed` avec une raison lisible, puis supprime l'envoi brut (le quota est
+/// libéré) ainsi que la vidéo et l'affiche déjà copiées, s'il y en a. Ne fait rien si la vidéo
+/// n'existe plus ou n'est plus en cours de traitement.
+///
+/// Le nettoyage vient après la mise à jour du statut et ne renvoie jamais d'erreur.
 pub async fn mark_failed(video_id: u64, reason: &str) -> laravel::Result<()> {
     let Some(mut video) = Video::find(video_id as i64).await? else {
         return Ok(());
@@ -86,13 +99,21 @@ pub async fn mark_failed(video_id: u64, reason: &str) -> laravel::Result<()> {
         return Ok(());
     }
 
-    let upload_path = VideoPaths::for_video(&video.public_id).upload;
+    let paths = VideoPaths::for_video(&video.public_id);
     update!(video {
         status: VideoStatus::Failed,
         failure_reason: Some(reason.to_string()),
     })
     .await?;
-    storage::disk(VIDEOS_DISK)?.delete(&upload_path).await?;
+
+    match storage::disk(VIDEOS_DISK) {
+        Ok(disk) => {
+            for path in [&paths.upload, &paths.video, &paths.poster] {
+                delete_quietly(&disk, path).await;
+            }
+        }
+        Err(error) => tracing::warn!(%error, "videos disk unavailable, cleanup skipped"),
+    }
 
     Ok(())
 }
@@ -102,7 +123,7 @@ pub struct ProcessVideo {
     pub video_id: u64,
 }
 
-#[job(tries = 3, backoff = [10.seconds(), 1.minutes()], timeout = 2.minutes(), queue = "media")]
+#[job(tries = 3, backoff = [10.seconds(), 1.minutes()], timeout = 3.minutes(), queue = "media")]
 impl ProcessVideo {
     pub async fn handle(self) -> laravel::Result<()> {
         let Some(video) = Video::find(self.video_id as i64).await? else {
@@ -114,6 +135,14 @@ impl ProcessVideo {
 
         let disk = storage::disk(VIDEOS_DISK)?;
         let paths = VideoPaths::for_video(&video.public_id);
+
+        // Message livré deux fois : si la vidéo est déjà prête ou en échec, il n'y a plus rien à
+        // faire, sauf retirer un éventuel envoi brut resté en place.
+        if video.status != VideoStatus::Processing {
+            delete_quietly(&disk, &paths.upload).await;
+            return Ok(());
+        }
+
         let scratch = ScratchDir::create(&video.public_id)?;
         let (source, remuxed, poster) = (
             scratch.file("upload"),

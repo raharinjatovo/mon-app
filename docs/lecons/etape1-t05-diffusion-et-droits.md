@@ -46,16 +46,16 @@ Une **ressource** est la « vue publique » d'un modèle : on choisit champ par 
 - L17-31 `VideoResource` : un champ par donnée envoyée à la page, tous `pub` (le fil de la tâche 6 les construira aussi). `Option<…>` : la valeur peut manquer (une vidéo en traitement n'a pas encore de durée).
 - L22 `#[serde(skip_serializing_if = "Option::is_none")]` : si `failure_reason` vaut `None`, la **clé n'apparaît même pas** dans le JSON (pas de `null`). Les autres ne voient donc pas qu'un champ de ce nom existe.
 - L33 `impl VideoResource {` : les méthodes de la struct.
-- L35 `pub fn new(video: &Video, author: &User, viewer: Option<&User>) -> laravel::Result<Self>` : construit la ressource. L'auteur est un paramètre à part : lire `video.user` **panique** si la relation n'est pas chargée, donc l'appelant doit fournir l'auteur explicitement. `viewer` : celui qui regarde. `Result` car fabriquer une URL peut échouer. `Self` = `VideoResource`.
-- L36 `let is_author = viewer.is_some_and(|viewer| viewer.id == video.user_id);` : vrai seulement si quelqu'un regarde **et** que c'est l'auteur.
+- L35 `pub fn new(video: &Video, author: &User, viewer: Option<&User>) -> laravel::Result<Self>` : construit la ressource. L'auteur est un paramètre à part : lire `video.user` **panique** si la relation n'est pas chargée, donc l'appelant doit fournir l'auteur explicitement. `viewer` : celui qui regarde (la doc L34 dit qui voit la raison d'échec : l'auteur et les admins). `Result` car fabriquer une URL peut échouer. `Self` = `VideoResource`.
+- L36 `let sees_reason = viewer.is_some_and(|viewer| viewer.is_admin || viewer.id == video.user_id);` : vrai seulement si quelqu'un regarde **et** que c'est un admin **ou** l'auteur. Les autres membres ne voient de toute façon pas la page d'une vidéo en échec (404), mais la ressource protège la raison par elle-même.
 - L38 `Ok(Self { … })` : on renvoie la struct remplie.
 - L39 `public_id: video.public_id,` : `Uuid` est **`Copy`** (copié à bas coût, pas déplacé), donc `video` reste utilisable.
 - L40 `video.caption.clone()` : `String` n'est pas `Copy` ; on **clone** (copie) car on n'a qu'un `&Video` et on ne peut pas déplacer un champ hors d'une référence.
 - L41 `status: video.status` : l'enum est `Copy`.
-- L42 `failure_reason: if is_author { video.failure_reason.clone() } else { None },` : `if` est une **expression** : elle produit une valeur. L'auteur reçoit la raison, les autres `None` (donc clé absente grâce à L22).
-- L46-49 : l'auteur réduit à son `id` et son `name` (cloné).
-- L50-51 `route!(videos::stream, video)?` : fabrique l'URL absolue du fichier à partir du handler et de la vidéo (la clé de route est `public_id`). Le `?` renvoie l'erreur à l'appelant. L'URL est construite avec l'hôte de la requête.
-- L52 `created_at: video.created_at` : `Timestamp` est `Copy`.
+- L42-46 `failure_reason: if sees_reason { … } else { None },` (réparti sur cinq lignes par `cargo fmt`) : `if` est une **expression** : elle produit une valeur. L'auteur et les admins reçoivent la raison, les autres `None` (donc clé absente grâce à L22).
+- L50-53 : l'auteur réduit à son `id` et son `name` (cloné).
+- L54-55 `route!(videos::stream, video)?` : fabrique l'URL absolue du fichier à partir du handler et de la vidéo (la clé de route est `public_id`). Le `?` renvoie l'erreur à l'appelant. L'URL est construite avec l'hôte de la requête.
+- L56 `created_at: video.created_at` : `Timestamp` est `Copy`.
 
 ## `src/http/handlers/videos.rs` (nouveautés)
 - L1 `use laravel::auth::{Auth, Authenticated};` : `Auth<User>` ajouté. Contrairement à `Authenticated<User>` (qui redirige les invités), `Auth<User>` laisse passer un invité : `auth.user().await?` donne `Option<User>`.
@@ -119,14 +119,14 @@ Problème : les middlewares du framework `StartSession` (session) et `PreventReq
 - L152-172 `admins_can_see_hidden_videos` : l'admin voit la page masquée, et reçoit `private, no-store` sur flux et affiche.
 - L174-192 : même chose pour l'**auteur** d'une vidéo masquée.
 - L194-208 : supprimée = 404 pour l'auteur **et** l'admin.
-- L210-226 `failure_reason_is_for_the_author_only` : l'admin voit une vidéo échouée mais **sans** la raison.
-- L228-251 `the_page_never_exposes_the_author_email` : la page entière (HTML + props partagées) ne contient jamais l'e-mail de l'auteur (`assert_dont_see`), ni `video.author.email`, ni `video.user`. On l'a testé en étant connecté **et** invité.
-- L253-272 : identifiant inconnu ou mal formé (`not-a-uuid`, `12345`) : 404, pas 500.
-- L274-284 : vidéo `ready` mais sans fichier sur le disque : 404.
-- L286-325 `public_stream_and_poster_never_carry_cookies` : flux (200 et 206 avec `Range`) et affiche d'une vidéo publique : `cache-control` public **et aucun** `set-cookie`, en invité et connecté (`assert_header_missing`).
-- L327-330 `ordinary_pages_still_send_their_cookies` : `/login` envoie toujours ses cookies (le retrait ne vise que le `public`).
-- L332-346 `a_missing_file_404_is_not_publicly_cacheable` : le 404 d'un fichier manquant ne contient pas la directive `public`.
-- L348-356 : `/videos/create` n'est pas avalée par la route `{video:public_id}` : 200 connecté, redirection vers `/login` en invité.
+- L210-231 `failure_reason_is_for_the_author_and_admins` : l'admin voit une vidéo échouée **avec** la raison (`unreadable video`) ; un autre membre reçoit un 404, donc rien à divulguer.
+- L232-256 `the_page_never_exposes_the_author_email` : la page entière (HTML + props partagées) ne contient jamais l'e-mail de l'auteur (`assert_dont_see`), ni `video.author.email`, ni `video.user`. On l'a testé en étant connecté **et** invité.
+- L257-276 : identifiant inconnu ou mal formé (`not-a-uuid`, `12345`) : 404, pas 500.
+- L278-288 : vidéo `ready` mais sans fichier sur le disque : 404.
+- L290-330 `public_stream_and_poster_never_carry_cookies` : flux (200 et 206 avec `Range`) et affiche d'une vidéo publique : `cache-control` public **et aucun** `set-cookie`, en invité et connecté (`assert_header_missing`).
+- L331-334 `ordinary_pages_still_send_their_cookies` : `/login` envoie toujours ses cookies (le retrait ne vise que le `public`).
+- L336-350 `a_missing_file_404_is_not_publicly_cacheable` : le 404 d'un fichier manquant ne contient pas la directive `public`.
+- L352-360 : `/videos/create` n'est pas avalée par la route `{video:public_id}` : 200 connecté, redirection vers `/login` en invité.
 
 ## À retenir
 - **Refuser par 404**, pas 403 : on ne dit pas à un inconnu qu'une vidéo existe.

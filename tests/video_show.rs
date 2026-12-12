@@ -208,7 +208,7 @@ async fn a_deleted_video_is_404_even_for_its_author_and_admins(app: Application)
 }
 
 #[laravel::test]
-async fn failure_reason_is_for_the_author_only(app: Application) -> laravel::Result<()> {
+async fn failure_reason_is_for_the_author_and_admins(app: Application) -> laravel::Result<()> {
     let disk = storage::fake(VIDEOS_DISK)?;
     let author = User::factory().create().await?;
     let admin = admin().await?;
@@ -220,7 +220,11 @@ async fn failure_reason_is_for_the_author_only(app: Application) -> laravel::Res
         .assert_ok()
         .assert_inertia()
         .equals("video.status", "failed")
-        .missing("video.failure_reason");
+        .equals("video.failure_reason", "unreadable video");
+
+    // Un autre membre ne voit même pas la page d'une vidéo en échec : 404, donc rien à divulguer.
+    let other = User::factory().create().await?;
+    app.get(page_url(&video)).acting_as(&other).await.assert_not_found();
 
     Ok(())
 }

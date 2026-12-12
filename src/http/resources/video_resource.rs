@@ -31,15 +31,19 @@ pub struct VideoResource {
 }
 
 impl VideoResource {
-    /// `viewer` sert à décider si `failure_reason` est visible : seulement pour l'auteur.
+    /// `viewer` sert à décider si `failure_reason` est visible : seulement pour l'auteur et les admins.
     pub fn new(video: &Video, author: &User, viewer: Option<&User>) -> laravel::Result<Self> {
-        let is_author = viewer.is_some_and(|viewer| viewer.id == video.user_id);
+        let sees_reason = viewer.is_some_and(|viewer| viewer.is_admin || viewer.id == video.user_id);
 
         Ok(Self {
             public_id: video.public_id,
             caption: video.caption.clone(),
             status: video.status,
-            failure_reason: if is_author { video.failure_reason.clone() } else { None },
+            failure_reason: if sees_reason {
+                video.failure_reason.clone()
+            } else {
+                None
+            },
             duration_ms: video.duration_ms,
             width: video.width,
             height: video.height,
