@@ -10,18 +10,28 @@ interface Props {
 }
 
 const POLL_MS = 3000;
+// Au-delà de 5 minutes, on arrête de solliciter le serveur : la préparation a sans doute un souci.
+const POLL_LIMIT_MS = 5 * 60 * 1000;
 
 export default function Show({ video }: Props) {
     const [muted, setMuted] = useState(true);
+    const [gaveUp, setGaveUp] = useState(false);
 
-    // Tant que la vidéo est en préparation, on recharge seulement la prop `video` ; on s'arrête au démontage.
+    // Tant que la vidéo est en préparation, on recharge seulement la prop `video` ; on s'arrête au démontage
+    // et après POLL_LIMIT_MS (la personne peut alors recharger la page elle-même).
     useEffect(() => {
         if (video.status !== 'processing') {
             return;
         }
 
+        const startedAt = Date.now();
         let inFlight = false;
         const timer = window.setInterval(() => {
+            if (Date.now() - startedAt >= POLL_LIMIT_MS) {
+                window.clearInterval(timer);
+                setGaveUp(true);
+                return;
+            }
             if (inFlight) {
                 return;
             }
@@ -65,10 +75,23 @@ export default function Show({ video }: Props) {
             <main className="mx-auto flex w-full max-w-md flex-col gap-4 p-6">
                 <h1 className="text-xl font-medium break-words">{video.caption ?? `Vidéo de ${video.author.name}`}</h1>
 
-                {video.status === 'processing' && (
+                {video.status === 'processing' && !gaveUp && (
                     <p role="status" className="rounded-md border border-[#e3e3e0] p-4 text-sm dark:border-[#3E3E3A]">
                         En préparation… La page se met à jour toute seule.
                     </p>
+                )}
+
+                {video.status === 'processing' && gaveUp && (
+                    <div role="status" className="rounded-md border border-[#e3e3e0] p-4 text-sm dark:border-[#3E3E3A]">
+                        <p>La préparation prend plus de temps que prévu. La page ne se met plus à jour toute seule.</p>
+                        <button
+                            type="button"
+                            onClick={() => window.location.reload()}
+                            className="mt-2 inline-block underline underline-offset-4"
+                        >
+                            Recharger la page
+                        </button>
+                    </div>
                 )}
 
                 {video.status === 'failed' && (
