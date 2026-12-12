@@ -89,7 +89,7 @@ navigateur ──POST /videos (multipart: video, caption)──▶ handler
   3. ligne videos(status = processing)  → job ProcessVideo dispatché
   4. redirection vers la page de la vidéo (« en préparation… »)
 
-worker ── ProcessVideo { video_id } (tries 3, backoff, timeout 2 min)
+worker ── ProcessVideo { video_id } (tries 3, backoff, timeout 3 min)
   1. ffprobe (timeout 30 s) → JSON → ProbeReport (fonction pure)
   2. règles (fonction pure) : 1 flux vidéo H.264, 0–1 flux audio AAC,
      durée ≤ 90 s, côtés ≤ 1920 px  → sinon status = failed + raison, fichier supprimé

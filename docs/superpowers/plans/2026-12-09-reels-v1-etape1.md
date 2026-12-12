@@ -22,7 +22,7 @@
 - États : `processing`, `ready`, `failed`. Visible publiquement ⇔ `status = ready AND hidden_at IS NULL AND deleted_at IS NULL`.
 - Disque `videos` → `storage/app/videos` ; fichiers `{public_id}/upload`, `{public_id}/video.mp4`, `{public_id}/poster.jpg`. Jamais le nom de fichier du client.
 - Flux et aperçu : `Cache-Control: public, max-age=3600`.
-- ffmpeg/ffprobe : arguments sans shell, `-protocol_whitelist file`, timeout ffprobe **30 s**, ffmpeg **60 s** ; job `#[job(tries = 3, backoff = [10.seconds(), 1.minutes()], timeout = 2.minutes(), queue = "media")]`.
+- ffmpeg/ffprobe : arguments sans shell, `-protocol_whitelist file`, timeout ffprobe **30 s**, ffmpeg **60 s** ; job `#[job(tries = 3, backoff = [10.seconds(), 1.minutes()], timeout = 3.minutes(), queue = "media")]`.
 - Message d'échec HEVC (texte exact) : `Ce format vidéo (HEVC) n'est pas encore pris en charge. Sur iPhone : Réglages › Appareil photo › Formats › « Le plus compatible », puis filme à nouveau.`
 - Textes d'interface en français ; aucune marque, logo ou texte d'une plateforme existante.
 - TDD : chaque test est écrit et vu échouer avant le code. Tests Rust : `#[laravel::test] async fn …(app: Application)` comme dans `tests/auth.rs`. Pas de vrai ffmpeg dans `cargo test` : utiliser `process::fake` (le vrai ffmpeg est vérifié dans Docker, tâche 8).
